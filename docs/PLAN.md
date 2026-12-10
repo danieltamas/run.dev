@@ -54,7 +54,7 @@ Update this table when a unit gate passes. A unit is done only when its gate exi
 
 | Unit | Title | Depends on | Gate | Status |
 |------|-------|------------|------|--------|
-| U0 | Feasibility checks, protocol, acceptance tests, scripts | - | `scripts/gate.sh u0` | todo |
+| U0 | Feasibility checks, protocol, acceptance tests, scripts | - | `scripts/gate.sh u0` | in progress: feasibility checks 1-3 done (`docs/feasibility.md`) |
 | U1 | Daemon core | U0 | `scripts/gate.sh u1` | todo |
 | U2 | Socket protocol and test client | U1 | `scripts/gate.sh u2` | todo |
 | U5 | Deploy engine | U2 | `scripts/gate.sh u5` | todo |
@@ -114,6 +114,9 @@ Acceptance:
 - `rundev setup` installs the login unit: a LaunchAgent on macOS, a systemd user unit on Linux.
   The unit runs the `rundev` binary at its installed path (see U12).
 - Any client command starts the daemon when it is not running.
+- Resolve every external tool (`cloak`, `git`, `node`, `npm`, `mkcert`, service commands) through one
+  search path: inherited PATH, `~/.cargo/bin`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`,
+  `/usr/bin`, `/bin`. A launchd job gets only `/usr/bin:/bin:/usr/sbin:/sbin` (`docs/feasibility.md`).
 - After a reboot, the daemon starts with no service running (D9). It does not restart services.
 
 Acceptance:
@@ -122,6 +125,8 @@ Acceptance:
 - A second `rundev daemon` exits non-zero and leaves the first one untouched.
 - A process that holds port 1111 blocks the start, and the message names the process.
 - A hand edit to a project YAML made between 2 daemon writes is kept.
+- Started by launchd with `PATH=/usr/bin:/bin`, the daemon starts a service whose command and Cloak
+  binary live in `~/.cargo/bin` and `/opt/homebrew/bin`.
 
 ### U2. Socket protocol and test client
 
