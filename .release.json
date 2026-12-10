@@ -49,6 +49,7 @@
     }
   ],
   "test": [
+    "swift build --package-path macos --product RunDev",
     "cargo test --locked"
   ],
   "build": [
