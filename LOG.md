@@ -1,5 +1,23 @@
 # run.dev release log
 
+## 0.3.8 (2026-12-10)
+
+Fix: the dashboard no longer flickers, and rundev no longer eats CPU while idle.
+
+The dashboard wiped and redrew the whole screen every 25 seconds or so, to
+repair glitches left after the Mac slept. That showed up as a full-screen blink.
+Separately, the CPU and memory columns were refreshed by a process scan whose
+helper threads kept spinning on every core afterwards, so an idle rundev could
+sit at 150-180% CPU on a busy machine.
+
+- The full redraw now happens only after sleep/wake, a suspend, returning from
+  the `t` shell, or a window resize.
+- Each frame is sent as one synchronized update, so terminals that support it
+  (iTerm2, kitty, WezTerm, Ghostty) never show a half-drawn screen.
+- The process scan runs on one thread and reads only CPU and memory. It now
+  costs about 15-30 ms of CPU every 2 seconds. Child processes of a service
+  are still counted in its totals.
+
 ## 0.3.7 (2026-10-27)
 
 Fix: the `t` shell now runs with the same environment as the service.
