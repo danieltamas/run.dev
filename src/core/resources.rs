@@ -22,35 +22,41 @@ impl ResourceMonitor {
         }
     }
 
-    pub async fn update(&mut self, processes: &[SharedProcess]) {
-        // Collect PIDs first
-        let mut pids: Vec<(usize, Pid)> = Vec::new();
-        for (i, proc) in processes.iter().enumerate() {
-            let p = proc.lock().await;
-            if let Some(pid) = p.pid {
-                pids.push((i, Pid::from(pid as usize)));
-            }
-        }
-
-        // Refresh ALL processes so we can walk the child tree.
-        // This is slightly more expensive than refreshing specific PIDs, but
-        // it's the only way to find child processes (yarn→node, sh→node, etc.)
-        // whose CPU/memory we need to sum up.
+    /// CPU and memory of each process tree, summed over its descendants (yarn -> node,
+    /// sh -> node). Blocking: it reads the whole process table, so callers on an async runtime
+    /// run it with `spawn_blocking`, or it stalls every other task on that worker.
+    pub fn measure(&mut self, roots: &[Option<u32>]) -> Vec<(f32, u64)> {
+        // Refresh ALL processes: it is the only way to find the children of each root.
         self.refresh();
+        roots
+            .iter()
+            .map(|root| match root {
+                Some(pid) => self.sum_process_tree(Pid::from(*pid as usize)),
+                None => (0.0, 0),
+            })
+            .collect()
+    }
 
-        for (i, proc) in processes.iter().enumerate() {
-            if let Some((_, root_pid)) = pids.iter().find(|(idx, _)| *idx == i) {
-                // Sum CPU and memory across the entire process tree
-                let (cpu, mem) = self.sum_process_tree(*root_pid);
-                let mut p = proc.lock().await;
-                p.cpu_percent = cpu;
-                p.memory_bytes = mem;
-            } else {
-                let mut p = proc.lock().await;
-                p.cpu_percent = 0.0;
-                p.memory_bytes = 0;
-            }
+    /// Measure `processes` off the async runtime and write the figures back into them.
+    pub async fn update(mut self, processes: &[SharedProcess]) -> Self {
+        let mut roots = Vec::with_capacity(processes.len());
+        for proc in processes {
+            roots.push(proc.lock().await.pid);
         }
+        let Ok((monitor, figures)) = tokio::task::spawn_blocking(move || {
+            let figures = self.measure(&roots);
+            (self, figures)
+        })
+        .await
+        else {
+            return ResourceMonitor::new();
+        };
+        for (proc, (cpu, mem)) in processes.iter().zip(figures) {
+            let mut p = proc.lock().await;
+            p.cpu_percent = cpu;
+            p.memory_bytes = mem;
+        }
+        monitor
     }
 
     /// Only CPU and memory: the default kind also reads disk usage and exe

@@ -1,0 +1,13 @@
+{
+  "deploy": {
+    "duration_ms": 900004,
+    "exit_code": 0,
+    "reason": "step 2 exceeded its 900 s timeout",
+    "started_ms": 1765370000000,
+    "state": "failed"
+  },
+  "kind": "deploy",
+  "project": "harbor",
+  "seq": 418,
+  "type": "event"
+}

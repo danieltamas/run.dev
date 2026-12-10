@@ -1,0 +1,15 @@
+{
+  "action": {
+    "action": "deploy_confirm",
+    "client": "tui",
+    "existing": true,
+    "id": "deploy:harbor",
+    "started_ms": 1765370000000,
+    "state": "running",
+    "target": {
+      "project": "harbor"
+    }
+  },
+  "req": 17,
+  "type": "action_record"
+}

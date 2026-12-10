@@ -1,0 +1,17 @@
+{
+  "clients": [
+    {
+      "connected_ms": 1765369880000,
+      "name": "tui",
+      "pid": 40101
+    },
+    {
+      "connected_ms": 1765369940000,
+      "name": "app",
+      "pid": 40202
+    }
+  ],
+  "kind": "clients",
+  "seq": 416,
+  "type": "event"
+}

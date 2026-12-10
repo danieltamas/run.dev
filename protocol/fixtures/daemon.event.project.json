@@ -1,0 +1,80 @@
+{
+  "kind": "project",
+  "project": {
+    "config": {
+      "deploy": {
+        "branch": "main",
+        "env": "service",
+        "steps": [
+          {
+            "argv": [
+              "git",
+              "push",
+              "origin",
+              "HEAD:main"
+            ],
+            "timeout_s": 120
+          },
+          {
+            "argv": [
+              "./deploy.sh"
+            ],
+            "timeout_s": 900
+          }
+        ]
+      },
+      "domain": "harbor.local",
+      "name": "harbor",
+      "services": {
+        "api": {
+          "command": "npm run dev",
+          "env": {
+            "LOG_LEVEL": "debug"
+          },
+          "node_version": "22",
+          "path": "/Users/demo/code/harbor/api",
+          "port": 4100,
+          "subdomain": "api"
+        },
+        "web": {
+          "command": "npm run dev",
+          "env": {},
+          "path": "/Users/demo/code/harbor/web",
+          "port": 4101,
+          "subdomain": ""
+        }
+      }
+    },
+    "deploy": {
+      "duration_ms": 48210,
+      "exit_code": 0,
+      "started_ms": 1765366400000,
+      "state": "succeeded"
+    },
+    "domain": "harbor.local",
+    "name": "harbor",
+    "revision": "sha256:3f9a1c0b7e2d4a6f",
+    "services": [
+      {
+        "domain": "api.harbor.local",
+        "name": "api",
+        "pid": 51234,
+        "port": 4100,
+        "restarts": 0,
+        "started_ms": 1765369400000,
+        "status": "running"
+      },
+      {
+        "domain": "harbor.local",
+        "exit_code": 1,
+        "name": "web",
+        "port": 4101,
+        "reason": "port 4101 is already in use",
+        "restarts": 2,
+        "status": "crashed"
+      }
+    ]
+  },
+  "seq": 414,
+  "type": "event"
+}

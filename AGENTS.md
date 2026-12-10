@@ -24,7 +24,7 @@ Early software — works end-to-end on macOS, tested on Linux.
 | SSL | `rcgen` (pure-Rust self-signed) + external mkcert if available |
 | AI (optional) | `reqwest` → local Claude proxy at `http://localhost:3456/v1`, gated by `ai` feature |
 | Installer | `install.sh` (bash) — `curl | sh`, rollback on failure |
-| Privileged helper | `rundev-hosts-helper` binary + `/etc/sudoers.d/rundev` NOPASSWD rule |
+| Privileged helper | root-owned `/opt/rundev/rundev-helper` (ops `hosts`, `clear`, `forward`) + `/etc/sudoers.d/rundev` naming only those three |
 
 ### Directory map
 
@@ -105,7 +105,7 @@ Browser ──► (pfctl/iptables)  80 → 1111   (run.dev HTTP listener)
 
 **Control plane** = `AppState` in `src/app.rs`. Every keystroke and every tick of the resource/process monitors mutates it; the renderer reads it. Projects/services are persisted to YAML; running PIDs are persisted to `state.json` so `q` can leave services running and `rundev` can reattach next launch (`kill -0` check).
 
-**Privileged surface** is confined to one tiny helper binary (`rundev-hosts-helper`) invoked via NOPASSWD sudo. The main binary never edits `/etc/hosts`, `/etc/pf.anchors`, or iptables directly — it shells out to the helper. Installed once via `rundev setup` / `install.sh`.
+**Privileged surface** is confined to one root-owned helper (`/opt/rundev/rundev-helper`, operations `hosts`, `clear`, `forward`) invoked via `sudo -n`; sudoers names only those three command lines. The main binary never edits `/etc/hosts`, `/etc/pf.anchors`, or iptables directly — it shells out to the helper. Installed once via `rundev setup` / `install.sh`.
 
 ### Proxy dual-stack
 

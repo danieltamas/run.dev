@@ -1,0 +1,16 @@
+{
+  "action": {
+    "action": "deploy_confirm",
+    "client": "app",
+    "existing": false,
+    "id": "deploy:harbor",
+    "started_ms": 1765370000000,
+    "state": "running",
+    "target": {
+      "project": "harbor"
+    }
+  },
+  "kind": "action",
+  "seq": 417,
+  "type": "event"
+}

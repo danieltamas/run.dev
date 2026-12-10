@@ -32,8 +32,49 @@ pub struct ProjectConfig {
     pub name: String,
     pub domain: String,
     pub services: HashMap<String, ServiceConfig>,
+    /// How `deploy_prepare` / `deploy_confirm` ship this project (U5). Kept on save so the TUI
+    /// never drops a deploy block it does not edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy: Option<DeployConfig>,
     #[serde(skip)]
     pub config_path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeployConfig {
+    pub branch: String,
+    /// `service`: steps get the service env merge (`.env`, YAML, Cloak). `none`: they do not.
+    #[serde(default = "default_deploy_env")]
+    pub env: String,
+    pub steps: Vec<DeployStep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeployStep {
+    pub argv: Vec<String>,
+    pub timeout_s: u64,
+}
+
+fn default_deploy_env() -> String {
+    "none".to_string()
+}
+
+impl DeployConfig {
+    /// The default when the repo has `./deploy.sh` and the project file has no `deploy:` key.
+    pub fn default_for_deploy_script() -> Self {
+        let step = |argv: &[&str], timeout_s| DeployStep {
+            argv: argv.iter().map(|s| s.to_string()).collect(),
+            timeout_s,
+        };
+        Self {
+            branch: "main".to_string(),
+            env: default_deploy_env(),
+            steps: vec![
+                step(&["git", "push", "origin", "HEAD:main"], 120),
+                step(&["./deploy.sh"], 900),
+            ],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,6 +85,9 @@ pub struct GlobalConfig {
     pub premium: bool,
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// D12: keep resolved Cloak values in the daemon until sleep or screen lock (Settings > Cloak).
+    #[serde(default)]
+    pub remember_cloak_unlock: bool,
 }
 
 fn default_theme() -> String {
@@ -53,9 +97,10 @@ fn default_theme() -> String {
 impl Default for GlobalConfig {
     fn default() -> Self {
         Self {
-            claude_proxy: Some("http://localhost:3456/v1".to_string()),
+            claude_proxy: None,
             premium: false,
             theme: "default".to_string(),
+            remember_cloak_unlock: false,
         }
     }
 }
@@ -70,6 +115,9 @@ impl ProjectConfig {
         Ok(config)
     }
 
+    /// Only the round-trip tests write a project file directly; the daemon is the one writer
+    /// (`daemon::projects::write`, staged file and rename).
+    #[cfg(test)]
     pub fn save(&self, path: &Path) -> Result<()> {
         let content = serde_yaml::to_string(self)?;
         std::fs::write(path, content)?;
@@ -119,18 +167,40 @@ pub fn load_global_config() -> GlobalConfig {
     }
 }
 
+/// The run.dev config directory: `$RUNDEV_HOME` when set (tests and side-by-side installs),
+/// else the platform config dir. Every path run.dev keeps on disk hangs off this one.
+pub fn config_dir() -> PathBuf {
+    match std::env::var_os("RUNDEV_HOME") {
+        Some(home) if !home.is_empty() => PathBuf::from(home),
+        _ => dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("rundev"),
+    }
+}
+
+/// `RUNDEV_NO_SYSTEM=1`: never touch the hosts file, port forwarding, launchd, sudo or mkcert.
+pub fn no_system() -> bool {
+    // Read once: the proxy asks on every request.
+    static NO_SYSTEM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *NO_SYSTEM.get_or_init(|| std::env::var("RUNDEV_NO_SYSTEM").is_ok_and(|v| v == "1"))
+}
+
+/// The domain a service is served on: its subdomain under the project domain, or the service
+/// name itself when that name is a full domain and no subdomain is set.
+pub fn service_domain(project_domain: &str, service_name: &str, service: &ServiceConfig) -> String {
+    if service.subdomain.is_empty() && service_name.contains('.') {
+        service_name.to_string()
+    } else {
+        resolve_domain(&service.subdomain, project_domain)
+    }
+}
+
 pub fn global_config_path() -> PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("rundev")
-        .join("config.yaml")
+    config_dir().join("config.yaml")
 }
 
 pub fn projects_dir() -> PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("rundev")
-        .join("projects")
+    config_dir().join("projects")
 }
 
 pub fn load_all_projects() -> Vec<ProjectConfig> {
@@ -152,18 +222,8 @@ pub fn load_all_projects() -> Vec<ProjectConfig> {
     projects
 }
 
-pub fn save_project(config: &ProjectConfig) -> Result<()> {
-    let dir = projects_dir();
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{}.yaml", config.name));
-    config.save(&path)
-}
-
 pub fn state_path() -> PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("rundev")
-        .join("state.json")
+    config_dir().join("state.json")
 }
 
 #[cfg(test)]
@@ -191,6 +251,7 @@ mod tests {
             name: "test".to_string(),
             domain: domain.to_string(),
             services,
+            deploy: None,
             config_path: PathBuf::new(),
         }
     }
@@ -299,7 +360,10 @@ mod tests {
 
     #[test]
     fn resolve_domain_dotted_subdomain_is_fqdn() {
-        assert_eq!(resolve_domain("backend.wam.app", "wam.local"), "backend.wam.app");
+        assert_eq!(
+            resolve_domain("backend.wam.app", "wam.local"),
+            "backend.wam.app"
+        );
     }
 
     // ── all_domains with fqdn service names ─────────────────────────────────
@@ -325,13 +389,17 @@ mod tests {
 
     #[test]
     fn node_version_deserializes() {
-        let yaml = "path: /tmp\ncommand: npm start\nport: 3000\nsubdomain: api\nnode_version: '22.9'\n";
+        let yaml =
+            "path: /tmp\ncommand: npm start\nport: 3000\nsubdomain: api\nnode_version: '22.9'\n";
         let s: ServiceConfig = serde_yaml::from_str(yaml).unwrap();
         assert_eq!(s.node_version, Some("22.9".to_string()));
     }
 
     fn timestamp() -> u64 {
         use std::time::{SystemTime, UNIX_EPOCH};
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().subsec_nanos() as u64
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .subsec_nanos() as u64
     }
 }

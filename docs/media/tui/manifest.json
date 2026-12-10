@@ -1,0 +1,16 @@
+{
+  "renders": [
+    {
+      "columns": 120,
+      "file": "tui-dashboard.svg",
+      "rows": 32,
+      "screen": "dashboard"
+    },
+    {
+      "columns": 120,
+      "file": "tui-service-selected.svg",
+      "rows": 32,
+      "screen": "service-selected"
+    }
+  ]
+}

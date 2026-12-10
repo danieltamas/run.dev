@@ -1,0 +1,10 @@
+{
+  "action": "start",
+  "id": "start:harbor/api",
+  "req": 7,
+  "target": {
+    "project": "harbor",
+    "service": "api"
+  },
+  "type": "action"
+}

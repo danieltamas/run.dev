@@ -1,0 +1,27 @@
+{
+  "branch": "main",
+  "commits": 3,
+  "expires_ms": 1765370010000,
+  "head": "9c2e4f1a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f",
+  "project": "harbor",
+  "req": 10,
+  "steps": [
+    {
+      "argv": [
+        "git",
+        "push",
+        "origin",
+        "HEAD:main"
+      ],
+      "timeout_s": 120
+    },
+    {
+      "argv": [
+        "./deploy.sh"
+      ],
+      "timeout_s": 900
+    }
+  ],
+  "token": "dpt_5f1e0c9a2b7d4e8f",
+  "type": "deploy_prepared"
+}

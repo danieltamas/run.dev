@@ -14,14 +14,13 @@ const PRELOAD_JS: &str = include_str!("node_preload.js");
 
 /// Ensure the preload script exists on disk and return its path.
 /// Overwrites on every call so the script stays in sync with the binary version.
-pub fn ensure_node_preload() -> PathBuf {
-    let dir = dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("rundev");
-    let _ = std::fs::create_dir_all(&dir);
+pub fn ensure_node_preload() -> anyhow::Result<PathBuf> {
+    let dir = crate::core::config::config_dir();
+    std::fs::create_dir_all(&dir)?;
     let path = dir.join("node-preload.js");
-    let _ = std::fs::write(&path, PRELOAD_JS);
-    path
+    // A start must never run a preload it did not write (security review S1).
+    std::fs::write(&path, PRELOAD_JS)?;
+    Ok(path)
 }
 
 /// Returns `true` when the command looks like it will spawn a Node.js runtime.
@@ -30,8 +29,18 @@ pub fn is_node_command(cmd: &str) -> bool {
     let first = cmd.split_whitespace().next().unwrap_or("");
     matches!(
         first,
-        "node" | "npm" | "npx" | "yarn" | "pnpm" | "bun" | "bunx"
-            | "next" | "nuxt" | "vite" | "tsx" | "ts-node"
+        "node"
+            | "npm"
+            | "npx"
+            | "yarn"
+            | "pnpm"
+            | "bun"
+            | "bunx"
+            | "next"
+            | "nuxt"
+            | "vite"
+            | "tsx"
+            | "ts-node"
     )
 }
 
@@ -89,7 +98,7 @@ mod tests {
 
     #[test]
     fn ensure_preload_creates_file() {
-        let path = ensure_node_preload();
+        let path = ensure_node_preload().unwrap();
         assert!(path.exists());
         let content = std::fs::read_to_string(&path).unwrap();
         assert!(content.contains("__RUNDEV_ENV"));

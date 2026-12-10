@@ -1,0 +1,5 @@
+{
+  "event": "screen_lock",
+  "req": 15,
+  "type": "test_event"
+}

@@ -1,0 +1,7 @@
+{
+  "action": "stop_all",
+  "id": "stop_all",
+  "req": 8,
+  "target": {},
+  "type": "action"
+}

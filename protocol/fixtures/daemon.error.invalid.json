@@ -1,0 +1,5 @@
+{
+  "code": "invalid",
+  "message": "the first message must be hello",
+  "type": "error"
+}

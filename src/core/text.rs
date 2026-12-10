@@ -73,6 +73,50 @@ pub fn strip_ansi(s: &str) -> String {
     out
 }
 
+/// Text that leaves the daemon (`reason`, log `text`): no terminal escapes and no invisible
+/// characters (zero-width, bidi marks, soft hyphen, BOM) that could disguise what a client shows.
+/// The longest output line kept, in bytes; the rest of a longer line is dropped (security review S16).
+pub const MAX_LINE_BYTES: usize = 8 * 1024;
+
+/// A process output line made safe to keep and send: ANSI and controls stripped first (so escape codes cannot
+/// split a secret past the match), then every secret of 4 characters or more replaced.
+pub fn redact(line: &str, secrets: &[String]) -> String {
+    let mut clean = sanitize(line);
+    for secret in secrets.iter().filter(|s| s.chars().count() >= 4) {
+        if clean.contains(secret.as_str()) {
+            clean = clean.replace(secret.as_str(), "[redacted]");
+        }
+    }
+    clean
+}
+
+/// Whether a `.env` value is redacted from output. A key named like a credential (TOKEN, SECRET, PASSWORD, KEY,
+/// AUTH, CREDENTIAL, DSN, PRIVATE) is always redacted, whatever its value looks like (review C3); any other value
+/// when it is long and not a plain word, number, path or credential-free URL. Redacting every value would blank
+/// words like "development" through the logs.
+pub fn looks_secret(key: &str, value: &str) -> bool {
+    const CREDENTIAL_WORDS: [&str; 9] = ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "KEY", "AUTH", "CREDENTIAL", "DSN", "PRIVATE"];
+    let key = key.to_ascii_uppercase();
+    if value.chars().count() >= 4 && CREDENTIAL_WORDS.iter().any(|word| key.contains(word)) {
+        return true;
+    }
+    value.len() >= 8
+        && !value.chars().all(|c| c.is_ascii_alphabetic())
+        && !value.chars().all(|c| c.is_ascii_digit())
+        && !value.starts_with('/')
+        && !value.starts_with("./")
+        && !(value.contains("://") && !value.contains('@') && !value.contains('?'))
+}
+
+pub fn sanitize(s: &str) -> String {
+    strip_ansi(s)
+        .chars()
+        .filter(|c| {
+            !matches!(c, '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::strip_ansi;

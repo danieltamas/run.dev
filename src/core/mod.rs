@@ -8,3 +8,5 @@ pub mod resources;
 pub mod scanner;
 pub mod ssl;
 pub mod text;
+pub mod tools;
+pub mod version;

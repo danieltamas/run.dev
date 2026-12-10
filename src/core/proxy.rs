@@ -79,9 +79,9 @@ impl ProxyRoute {
 
 pub type RouteTable = Arc<RwLock<Vec<ProxyRoute>>>;
 
-pub async fn run_proxy(routes: RouteTable, listen_port: u16) -> Result<()> {
-    let listener = TcpListener::bind(format!("127.0.0.1:{}", listen_port)).await?;
-    proxy_log(&format!("Proxy listening on 127.0.0.1:{}", listen_port));
+/// The HTTP proxy on a listener the caller bound (the daemon binds first to report a held port).
+pub async fn serve_http(listener: TcpListener, routes: RouteTable) -> Result<()> {
+    proxy_log(&format!("Proxy listening on {}", listener.local_addr()?));
     let sem = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNS));
 
     loop {
@@ -114,14 +114,10 @@ pub async fn run_proxy(routes: RouteTable, listen_port: u16) -> Result<()> {
     }
 }
 
-pub async fn run_https_proxy(routes: RouteTable, listen_port: u16) -> Result<()> {
-    let cert_dir = crate::core::ssl::certs_dir();
-    let resolver = SniCertResolver::new(&cert_dir);
-    if resolver.is_empty() {
-        proxy_log(&format!("HTTPS proxy: no certs found in {}, skipping TLS listener", cert_dir.display()));
-        return Ok(());
-    }
-
+/// The HTTPS proxy on a listener the caller bound. Certificates load per handshake from the
+/// certs dir, so a cert written after start is served without a restart.
+pub async fn serve_https(listener: TcpListener, routes: RouteTable) -> Result<()> {
+    let resolver = SniCertResolver::new(&crate::core::ssl::certs_dir());
     let mut tls_config = ServerConfig::builder()
         .with_no_client_auth()
         .with_cert_resolver(Arc::new(resolver));
@@ -130,9 +126,7 @@ pub async fn run_https_proxy(routes: RouteTable, listen_port: u16) -> Result<()>
     // our text-based header parser can't handle (random failures, corruption).
     tls_config.alpn_protocols = vec![b"http/1.1".to_vec()];
     let acceptor = TlsAcceptor::from(Arc::new(tls_config));
-
-    let listener = TcpListener::bind(format!("127.0.0.1:{}", listen_port)).await?;
-    proxy_log(&format!("HTTPS proxy listening on 127.0.0.1:{}", listen_port));
+    proxy_log(&format!("HTTPS proxy listening on {}", listener.local_addr()?));
     let sem = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNS));
 
     loop {
@@ -233,7 +227,7 @@ where
             )
         };
         let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{}",
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n\r\n{}",
             body.len(), body
         );
         let _ = client.write_all(response.as_bytes()).await;
@@ -242,16 +236,15 @@ where
 
     let host = extract_host_header(request);
     let req_path = extract_request_path(request);
-    let req_line = std::str::from_utf8(request)
-        .ok()
-        .and_then(|t| t.lines().next())
-        .unwrap_or("?")
-        .to_string();
-    proxy_log(&format!("{} host={} tls={}", req_line, host.as_deref().unwrap_or("?"), is_tls));
+    // Method and path only: a query string can carry tokens or OAuth codes (security review S7).
+    let method = std::str::from_utf8(request).ok().and_then(|t| t.split_whitespace().next()).unwrap_or("?");
+    let path_only = req_path.split('?').next().unwrap_or("/");
+    proxy_log(&format!("{} {} host={} tls={}", method, path_only, host.as_deref().unwrap_or("?"), is_tls));
 
     // HTTP→HTTPS redirect: if this is a plain HTTP request and the domain has a cert,
     // redirect to HTTPS so Origin headers match what CORS allow-lists expect.
-    if !is_tls {
+    // The redirect targets :443, which only port forwarding serves; without it, serve plain HTTP.
+    if !is_tls && !crate::core::config::no_system() {
         if let Some(ref h) = host {
             if crate::core::ssl::cert_exists(h) || {
                 h.find('.').map(|i| crate::core::ssl::cert_exists(&h[i+1..])).unwrap_or(false)
@@ -286,13 +279,13 @@ where
                 "run.dev proxy: no route for '{}'\nknown routes: {}",
                 host.as_deref().unwrap_or("(no host header)"),
                 if route_table_dump.is_empty() {
-                    "none yet — service may still be starting".to_string()
+                    "none: no service is running (start one in Run.dev or with `rundev up <project>`)".to_string()
                 } else {
                     route_table_dump.join(", ")
                 }
             );
             let response = format!(
-                "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{}",
+                "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n\r\n{}",
                 body.len(), body
             );
             let _ = client.write_all(response.as_bytes()).await;
@@ -300,7 +293,7 @@ where
         }
     };
 
-    proxy_log(&format!("→ {}:{} to :{}", host.as_deref().unwrap_or("?"), req_path, target_port));
+    proxy_log(&format!("→ {}:{} to :{}", host.as_deref().unwrap_or("?"), path_only, target_port));
 
     // Connect to target service
     let mut upstream = match tokio::time::timeout(
@@ -314,7 +307,7 @@ where
                 host.as_deref().unwrap_or("?"), target_port, e
             );
             let response = format!(
-                "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{}",
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n\r\n{}",
                 body.len(), body
             );
             let _ = client.write_all(response.as_bytes()).await;
@@ -326,7 +319,7 @@ where
                 host.as_deref().unwrap_or("?"), target_port
             );
             let response = format!(
-                "HTTP/1.1 504 Gateway Timeout\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{}",
+                "HTTP/1.1 504 Gateway Timeout\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n\r\n{}",
                 body.len(), body
             );
             let _ = client.write_all(response.as_bytes()).await;
@@ -433,7 +426,7 @@ where
                     .ok()
                     .and_then(|t| t.lines().next())
                     .unwrap_or("?");
-                proxy_log(&format!("← {} ({} bytes) for {}{}", resp_line, filled, host.as_deref().unwrap_or("?"), req_path));
+                proxy_log(&format!("← {} ({} bytes) for {}{}", resp_line, filled, host.as_deref().unwrap_or("?"), path_only));
 
                 let modified = inject_response_connection_close(&buf[..filled]);
                 co.fetch_add(modified.len() as u64, Ordering::Relaxed);
@@ -637,12 +630,6 @@ impl SniCertResolver {
         Self { cert_dir: cert_dir.to_path_buf() }
     }
 
-    fn is_empty(&self) -> bool {
-        std::fs::read_dir(&self.cert_dir)
-            .map(|mut d| d.next().is_none())
-            .unwrap_or(true)
-    }
-
     fn load_for_domain(&self, domain: &str) -> Option<Arc<CertifiedKey>> {
         let cert_path = self.cert_dir.join(format!("{}.pem", domain));
         let key_path  = self.cert_dir.join(format!("{}-key.pem", domain));
@@ -799,33 +786,8 @@ pub fn activate_port_forwarding() {
 
 #[cfg(target_os = "macos")]
 fn activate_pf() {
-    let rules = "rdr pass on lo0 proto tcp from any to any port 80 -> 127.0.0.1 port 1111\n\
-                 rdr pass on lo0 proto tcp from any to any port 443 -> 127.0.0.1 port 1112\n";
-
-    // Always flush and reload — pfctl rules can silently go stale after sleep/reboot
-    // and text-based checks on `pfctl -s nat` are unreliable. This is cheap (<10ms).
-    let _ = std::process::Command::new("sudo")
-        .args(["-n", "pfctl", "-F", "nat"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-
-    let tmp = std::env::temp_dir().join("rundev-pf-rdr");
-    if std::fs::write(&tmp, rules).is_ok() {
-        let _ = std::process::Command::new("sudo")
-            .args(["-n", "pfctl", "-mf", &tmp.to_string_lossy()])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        let _ = std::fs::remove_file(&tmp);
-    }
-
-    // Enable pf if not already active
-    let _ = std::process::Command::new("sudo")
-        .args(["-n", "pfctl", "-e"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    // The rules live in the root-owned helper (security review S5): the user has no pfctl grant.
+    let _ = crate::core::hosts::forward_ports();
 
     // Verify: try connecting to port 443 → should reach 1112
     // If it fails, log but don't crash — user can run `rundev setup`
@@ -843,26 +805,8 @@ fn activate_pf() {
 
 #[cfg(target_os = "linux")]
 fn activate_iptables() {
-    // Only add the rule if it isn't already present
-    let exists = std::process::Command::new("sudo")
-        .args(["iptables", "-t", "nat", "-C", "OUTPUT", "-p", "tcp",
-               "--dport", "80", "-j", "REDIRECT", "--to-port", "1111"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-
-    if !exists {
-        let _ = std::process::Command::new("sudo")
-            .args(["iptables", "-t", "nat", "-A", "OUTPUT", "-p", "tcp",
-                   "--dport", "80", "-j", "REDIRECT", "--to-port", "1111"])
-            .status();
-        let _ = std::process::Command::new("sudo")
-            .args(["iptables", "-t", "nat", "-A", "OUTPUT", "-p", "tcp",
-                   "--dport", "443", "-j", "REDIRECT", "--to-port", "1112"])
-            .status();
-    }
+    // The helper adds each REDIRECT rule only when it is missing.
+    let _ = crate::core::hosts::forward_ports();
 }
 
 /// Install port-forwarding rules persistently. Called once from `rundev setup`.
@@ -879,45 +823,9 @@ pub fn setup_port_forwarding() -> anyhow::Result<()> {
 
 #[cfg(target_os = "macos")]
 fn setup_pf() -> anyhow::Result<()> {
-    const PF_ANCHOR: &str = "/etc/pf.anchors/rundev";
-    const PF_CONF: &str = "/etc/pf.conf";
-
-    let anchor_rules = "rdr pass on lo0 proto tcp from any to any port 80 -> 127.0.0.1 port 1111\n\
-                        rdr pass on lo0 proto tcp from any to any port 443 -> 127.0.0.1 port 1112\n";
-
-    let tmp = std::env::temp_dir().join("rundev-pf-anchor");
-    std::fs::write(&tmp, anchor_rules)?;
-    let install_cmd = format!(
-        "cp '{}' '{}' && chmod 644 '{}'",
-        tmp.display(), PF_ANCHOR, PF_ANCHOR
-    );
-    let status = std::process::Command::new("sudo")
-        .args(["sh", "-c", &install_cmd])
-        .status()?;
-    let _ = std::fs::remove_file(&tmp);
-    if !status.success() {
-        anyhow::bail!("Failed to install pfctl anchor");
-    }
-
-    let pf_content = std::fs::read_to_string(PF_CONF).unwrap_or_default();
-    if !pf_content.contains("anchor \"rundev\"") {
-        let addition = "\n# run.dev port forwarding\nrdr-anchor \"rundev\"\nanchor \"rundev\"\n";
-        let new_content = format!("{}{}", pf_content, addition);
-        let tmp2 = std::env::temp_dir().join("rundev-pf-conf");
-        std::fs::write(&tmp2, &new_content)?;
-        let copy_cmd = format!("cp '{}' '{}'", tmp2.display(), PF_CONF);
-        let _ = std::process::Command::new("sudo")
-            .args(["sh", "-c", &copy_cmd])
-            .status();
-        let _ = std::fs::remove_file(&tmp2);
-    }
-
-    let _ = std::process::Command::new("sudo")
-        .args(["pfctl", "-ef", PF_ANCHOR])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    Ok(())
+    // The anchor file and /etc/pf.conf were set up by the root install (`hosts::install_command`); this only
+    // loads run.dev's anchor, as every later start does.
+    crate::core::hosts::forward_ports()
 }
 
 #[cfg(target_os = "linux")]
@@ -1380,7 +1288,19 @@ mod tests {
     }
 }
 
-const PROXY_LOG_PATH: &str = "/tmp/rundev-proxy.log";
+/// The proxy log, in the private config dir (security review S7: never a shared temp path).
+fn proxy_log_path() -> std::path::PathBuf {
+    crate::core::config::config_dir().join("proxy.log")
+}
+
+/// Owner-only, and never through a symlink planted at the path.
+fn open_proxy_log(truncate: bool) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    if truncate { options.write(true).truncate(true); } else { options.append(true); }
+    options.open(proxy_log_path())
+}
 /// Rotate the proxy log once it passes this size, keeping one previous file
 /// (`<path>.1`). Caps disk use at ~2× this — the log used to grow without bound
 /// (it had reached 600k+ lines).
@@ -1408,7 +1328,7 @@ fn proxy_log(msg: &str) {
 
     // Open once; reuse the handle. Seed `written` from the existing file size.
     if guard.file.is_none() {
-        match std::fs::OpenOptions::new().create(true).append(true).open(PROXY_LOG_PATH) {
+        match open_proxy_log(false) {
             Ok(f) => {
                 guard.written = f.metadata().map(|m| m.len()).unwrap_or(0);
                 guard.file = Some(f);
@@ -1420,8 +1340,9 @@ fn proxy_log(msg: &str) {
     // Rotate when too big: move the current log to `<path>.1`, start fresh.
     if guard.written >= PROXY_LOG_MAX_BYTES {
         guard.file = None; // close before renaming
-        let _ = std::fs::rename(PROXY_LOG_PATH, format!("{PROXY_LOG_PATH}.1"));
-        match std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(PROXY_LOG_PATH) {
+        let path = proxy_log_path();
+        let _ = std::fs::rename(&path, path.with_extension("log.1"));
+        match open_proxy_log(true) {
             Ok(f) => {
                 guard.written = 0;
                 guard.file = Some(f);

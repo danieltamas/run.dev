@@ -1,0 +1,16 @@
+{
+  "code": "preflight",
+  "message": "deploy refused",
+  "reasons": [
+    {
+      "check": "clean_tree",
+      "message": "2 files have uncommitted changes"
+    },
+    {
+      "check": "behind",
+      "message": "main is 1 commit behind origin/main"
+    }
+  ],
+  "req": 10,
+  "type": "error"
+}

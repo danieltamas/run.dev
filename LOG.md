@@ -1,5 +1,47 @@
 # run.dev release log
 
+## 0.4.0 (2026-12-11)
+
+New: a menu bar app, a background daemon, and deploys from the dashboard.
+
+Services, domains and the proxy now live in `rundev daemon`, which starts at
+login. The terminal dashboard and the new RunDev menu bar app are two windows
+onto it, so quitting either one leaves everything running. Every CLI command
+goes through the daemon and answers in JSON with `--json`.
+
+- RunDev.app: services, domains, deploys and logs in the menu bar, with
+  Settings for projects, deploy steps, Cloak and notifications. Install with
+  `brew install --cask danieltamas/tap/rundev`.
+- Deploy: `d` in the dashboard, the Deploy button in the app, or
+  `rundev deploy <project>`. The first press shows what ships (branch, commits,
+  steps); the second runs it. It refuses a dirty tree, the wrong branch or a
+  branch behind its remote.
+- `rundev preview <project> <branch> <path>` runs a git worktree next to the
+  main checkout at `<branch>.<domain>`, on free ports.
+- `rundev shell <project>/<service>` opens a shell with the service's env.
+- Cloak: optionally remember one unlock until the Mac sleeps or locks.
+
+Security and system changes. Run `rundev setup` once after updating; it asks
+for your password one time.
+
+- The privileged helper moved to `/opt/rundev/rundev-helper` (root-owned). Its
+  sudo rule now allows only three fixed operations: write the run.dev hosts
+  block, clear it, and load the port forward. The old rule also allowed pfctl
+  or iptables with any arguments.
+- macOS port forwarding lives in its own pf anchor. It no longer flushes the
+  system's NAT rules, so VPN and Docker rules stay intact. Setup also fixes the
+  order of the run.dev lines in `/etc/pf.conf`.
+- Services no longer get `NODE_TLS_REJECT_UNAUTHORIZED=0`; they trust the
+  mkcert CA instead. A service that called local HTTPS without mkcert will now
+  see certificate errors: run `rundev setup` to install mkcert.
+- AI is off unless `claude_proxy` is set in config.yaml (no default address).
+- Secrets from `.env` and Cloak are redacted from logs and from anything sent
+  to the AI proxy. The proxy log moved to the config folder and no longer
+  records query strings.
+
+Removed: the `p` (pause routing) key and the `--no-proxy`, `--no-ssl` and `-v`
+flags, which did nothing any more. Delete moved from `d` to the Delete key.
+
 ## 0.3.8 (2026-12-10)
 
 Fix: the dashboard no longer flickers, and rundev no longer eats CPU while idle.

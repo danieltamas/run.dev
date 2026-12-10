@@ -1,0 +1,9 @@
+{
+  "action": "deploy_prepare",
+  "id": "deploy_prepare:harbor",
+  "req": 10,
+  "target": {
+    "project": "harbor"
+  },
+  "type": "action"
+}

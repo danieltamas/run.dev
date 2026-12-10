@@ -1,0 +1,13 @@
+{
+  "action": "diagnose",
+  "args": {
+    "question": "why does web crash?"
+  },
+  "id": "diagnose:harbor/web",
+  "req": 9,
+  "target": {
+    "project": "harbor",
+    "service": "web"
+  },
+  "type": "action"
+}

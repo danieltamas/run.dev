@@ -1,0 +1,236 @@
+// What the panel and Settings show: plain values mapped from the daemon snapshot (or DemoStore), so a
+// view never reads protocol types and a render never needs a daemon.
+import Foundation
+import RunDevCore
+
+enum PanelTab: String, CaseIterable, Identifiable {
+    case services, domains, deploys, logs
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+    var symbol: String {
+        switch self {
+        case .services: "server.rack"
+        case .domains: "globe"
+        case .deploys: "arrow.up.circle"
+        case .logs: "text.alignleft"
+        }
+    }
+}
+
+struct ServiceItem: Identifiable, Equatable {
+    var project: String
+    var name: String
+    var status: String
+    var port: Int
+    var domain: String
+    var reason: String?
+    var cpuPermille: Int = 0
+    var rssBytes: Int = 0
+    var id: String { "\(project)/\(name)" }
+    var row: String { "service:\(id)" }
+    var isUp: Bool { status == "running" }
+}
+
+struct DeployItem: Equatable {
+    var state: String
+    var startedMs: Int?
+    var durationMs: Int?
+    var reason: String?
+    /// From the daemon; nil in the demo state, where a deploy that started today counts once.
+    var countToday: Int? = nil
+}
+
+struct ProjectItem: Identifiable, Equatable {
+    var name: String
+    var domain: String
+    var revision: String
+    var config: EditableProject
+    var services: [ServiceItem]
+    var deploy: DeployItem?
+    var id: String { name }
+    var row: String { "project:\(name)" }
+}
+
+struct LogItem: Identifiable, Equatable {
+    var id: Int
+    var source: String
+    var tsMs: Int
+    var stream: String
+    var text: String
+}
+
+/// The project file as Settings edits it. Every key of the YAML schema has a field here.
+struct EditableProject: Equatable {
+    struct Service: Equatable, Identifiable {
+        /// The key the draft service had when the sheet opened. Fields find the service by it, so renaming the
+        /// service (editing `key`) keeps every other field bound to it (review C22).
+        let uid: String
+        var key: String
+        var path = ""
+        var command = ""
+        var port = ""
+        var subdomain = ""
+        var env = ""
+        var nodeVersion = ""
+        var id: String { uid }
+
+        init(key: String, path: String = "", command: String = "", port: String = "", subdomain: String = "",
+             env: String = "", nodeVersion: String = "", uid: String? = nil) {
+            self.uid = uid ?? key
+            self.key = key
+            self.path = path
+            self.command = command
+            self.port = port
+            self.subdomain = subdomain
+            self.env = env
+            self.nodeVersion = nodeVersion
+        }
+    }
+    struct Step: Equatable, Identifiable {
+        var index: Int
+        var argv = ""
+        var timeout = "300"
+        var id: Int { index }
+    }
+
+    var name = ""
+    var domain = ""
+    var services: [Service] = []
+    var hasDeploy = false
+    var branch = "main"
+    var deployEnv = "none"
+    var steps: [Step] = []
+
+    init() {}
+
+    init(_ config: ProjectConfig?) {
+        name = config?.name ?? ""
+        domain = config?.domain ?? ""
+        services = (config?.services ?? [:]).sorted { $0.key < $1.key }.map { key, value in
+            Service(key: key, path: value.path ?? "", command: value.command ?? "",
+                    port: value.port.map(String.init) ?? "", subdomain: value.subdomain ?? "",
+                    env: (value.env ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "\n"),
+                    nodeVersion: value.node_version ?? "")
+        }
+        if let deploy = config?.deploy {
+            hasDeploy = true
+            branch = deploy.branch ?? "main"
+            deployEnv = deploy.env ?? "none"
+            steps = (deploy.steps ?? []).enumerated().map { index, step in
+                Step(index: index, argv: Argv.join(step.argv ?? []), timeout: String(step.timeout_s ?? 300))
+            }
+        }
+    }
+
+    /// The `config` object an `edit` request sends.
+    var json: [String: Any] {
+        var object: [String: Any] = ["name": name, "domain": domain]
+        var services: [String: Any] = [:]
+        for service in self.services {
+            var entry: [String: Any] = ["path": service.path, "command": service.command,
+                                        "port": Int(service.port.trimmingCharacters(in: .whitespaces)) ?? 0, "subdomain": service.subdomain]
+            var env: [String: String] = [:]
+            // Split at the first "=" only, keeping an empty value: `KEY=` is a deliberate empty override (review C24).
+            for line in service.env.split(separator: "\n") {
+                guard let equals = line.firstIndex(of: "=") else { continue }
+                let key = line[..<equals].trimmingCharacters(in: .whitespaces)
+                if !key.isEmpty { env[key] = String(line[line.index(after: equals)...]) }
+            }
+            entry["env"] = env
+            if !service.nodeVersion.isEmpty { entry["node_version"] = service.nodeVersion }
+            services[service.key] = entry
+        }
+        object["services"] = services
+        if hasDeploy {
+            object["deploy"] = ["branch": branch, "env": deployEnv, "steps": steps.map { step in
+                ["argv": Argv.split(step.argv) ?? [], "timeout_s": Int(step.timeout) ?? 300] as [String: Any]
+            }]
+        }
+        return object
+    }
+}
+
+extension ProjectItem {
+    init(_ project: Project) {
+        name = project.name ?? ""
+        domain = project.domain ?? ""
+        revision = project.revision ?? "new"
+        config = EditableProject(project.config)
+        services = (project.services ?? []).map { service in
+            ServiceItem(project: project.name ?? "", name: service.name ?? "", status: service.status ?? "stopped",
+                        port: service.port ?? 0, domain: service.domain ?? "", reason: service.reason)
+        }
+        deploy = project.deploy.map {
+            DeployItem(state: $0.state ?? "", startedMs: $0.started_ms, durationMs: $0.duration_ms, reason: $0.reason,
+                       countToday: $0.count_today)
+        }
+    }
+}
+
+/// A deploy step's argv as one editable line, without losing argument boundaries (review C23): an argument
+/// with a space or a quote is single-quoted on display, and the line is split back like a shell would.
+enum Argv {
+    static func join(_ argv: [String]) -> String {
+        argv.map { arg in
+            let plain = !arg.isEmpty && arg.allSatisfy { !$0.isWhitespace && !"'\"\\".contains($0) }
+            return plain ? arg : "'" + arg.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }.joined(separator: " ")
+    }
+
+    /// Shell word splitting: single quotes are literal, a backslash escapes the next character outside quotes and
+    /// only `"`, `\`, `$` and a backquote inside double quotes. An unclosed quote or a trailing backslash gives nil, so
+    /// the save is refused instead of changing the arguments (fix review, finding 9).
+    static func split(_ line: String) -> [String]? {
+        var args: [String] = []
+        var current = ""
+        var started = false
+        var quote: Character?
+        var escaped = false
+        for char in line {
+            if escaped {
+                if quote == "\"" && !"\"\\$`".contains(char) { current.append("\\") }
+                current.append(char)
+                escaped = false
+            } else if quote == "'" {
+                if char == "'" { quote = nil } else { current.append(char) }
+            } else if char == "\\" {
+                escaped = true
+                started = true
+            } else if quote == "\"" {
+                if char == "\"" { quote = nil } else { current.append(char) }
+            } else if char == "'" || char == "\"" {
+                quote = char
+                started = true
+            } else if char.isWhitespace {
+                if started { args.append(current) }
+                current = ""
+                started = false
+            } else {
+                current.append(char)
+                started = true
+            }
+        }
+        if escaped || quote != nil { return nil }
+        if started { args.append(current) }
+        return args
+    }
+}
+
+extension EditableProject {
+    /// What the sheet must not save, in words for the banner; nil when the draft can go to the daemon. The daemon
+    /// checks paths and commands itself; these are the fields the `config` object cannot express faithfully.
+    var problem: String? {
+        let keys = services.map { $0.key.trimmingCharacters(in: .whitespaces) }
+        if let duplicate = keys.first(where: { key in keys.filter { $0 == key }.count > 1 }) {
+            return "two services are named \(duplicate)"
+        }
+        // A port that is not a number would be sent as 0 and pass the daemon's check (fix review, F-05).
+        if let bad = services.first(where: { !$0.port.isEmpty && UInt16($0.port.trimmingCharacters(in: .whitespaces)) == nil }) {
+            return "the port of \(bad.key) must be a number from 0 to 65535"
+        }
+        if hasDeploy, let step = steps.first(where: { Argv.split($0.argv) == nil }) {
+            return "step \(step.index + 1) has an unclosed quote or a trailing backslash"
+        }
+        return nil
+    }
+}

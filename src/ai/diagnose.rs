@@ -20,9 +20,9 @@ fn system_prompt() -> String {
     let os = std::env::consts::OS; // "macos", "linux", "windows"
 
     let port_forwarding = if os == "macos" {
-        "macOS pfctl (pf firewall): rules are in /etc/pf.anchors/rundev, loaded via `sudo pfctl -ef /etc/pf.anchors/rundev` on each launch. Requires a NOPASSWD sudoers entry for /sbin/pfctl in /etc/sudoers.d/rundev."
+        "macOS pfctl (pf firewall): rules are in /etc/pf.anchors/rundev, re-applied on each launch by `sudo -n /opt/rundev/rundev-helper forward`."
     } else if os == "linux" {
-        "Linux iptables: rules added via `sudo iptables -t nat -A OUTPUT -p tcp --dport 80 -j REDIRECT --to-port 1111` (and 443→1112). Persisted via iptables-save to /etc/iptables/rules.v4."
+        "Linux iptables: loopback REDIRECT rules (80 to 1111, 443 to 1112) added by `sudo -n /opt/rundev/rundev-helper forward`. Persisted via iptables-save to /etc/iptables/rules.v4."
     } else {
         "Port forwarding is not configured on this platform."
     };
@@ -67,14 +67,14 @@ Each service has: path (working directory), command (e.g. `npm run dev`), option
 The subdomain field controls routing: if empty and the service name contains a dot, the service name itself is treated as the full domain.
 
 ## Privileged helper
-/etc/hosts is written through a tiny helper binary at /usr/local/bin/rundev-hosts-helper with a sudoers NOPASSWD rule in /etc/sudoers.d/rundev. This is installed once via `rundev setup`.
+/etc/hosts and port forwarding go through a root-owned helper at /opt/rundev/rundev-helper; /etc/sudoers.d/rundev grants only its hosts, clear and forward operations. This is installed once via `rundev setup`.
 
 ## Common issues and fixes
 - ERR_CONNECTION_REFUSED: port forwarding not active, proxy not running, or service hasn't started yet
 - ERR_NAME_NOT_RESOLVED / DNS_PROBE_FINISHED_NXDOMAIN: /etc/hosts missing the domain entry
 - Wrong port: service may not have output its port yet — wait a few seconds for auto-detection
 - Service crashes immediately: check the logs panel ([l] key) for the actual error
-- pfctl not working: run `rundev setup` to (re-)install the sudoers rule for /sbin/pfctl
+- Port forwarding or hosts not applied: run `rundev setup` once to (re-)install the helper
 
 Be concise and direct. One or two short paragraphs max. Include a fix command when relevant."#,
         os = os,
@@ -90,6 +90,7 @@ pub async fn ask_claude(prompt: &str) -> Option<String> {
 #[cfg(feature = "ai")]
 async fn ask_claude_inner(prompt: &str) -> Option<String> {
     let config = load_global_config();
+    // No default receiver (security review S15): AI runs only with a proxy written in config.yaml.
     let proxy_url = config.claude_proxy?;
 
     let client = Client::builder()

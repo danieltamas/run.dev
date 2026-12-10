@@ -1,0 +1,29 @@
+{
+  "action": {
+    "action": "preview",
+    "client": "cli",
+    "existing": false,
+    "finished_ms": 1765370002100,
+    "id": "preview:harbor/feat-login",
+    "result": {
+      "domain": "feat-login.harbor.local",
+      "services": [
+        {
+          "name": "api",
+          "port": 52011
+        },
+        {
+          "name": "web",
+          "port": 52012
+        }
+      ]
+    },
+    "started_ms": 1765370000000,
+    "state": "done",
+    "target": {
+      "project": "harbor"
+    }
+  },
+  "req": 12,
+  "type": "action_record"
+}

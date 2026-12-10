@@ -20,8 +20,15 @@
 
 mod ai;
 mod app;
+mod app_sync;
+mod cli;
+mod client;
 mod core;
+mod daemon;
+mod shell;
 mod tui;
+mod tui_link;
+mod tui_render;
 mod ui;
 
 use anyhow::Result;
@@ -29,7 +36,7 @@ use clap::{Parser, Subcommand};
 
 use app::{run_app, AppState};
 use core::config::load_all_projects;
-use core::hosts::{is_helper_current, HELPER_PATH, HELPER_SCRIPT};
+use core::hosts::{is_helper_current, HELPER_PATH};
 
 #[derive(Parser)]
 #[command(name = "rundev", about = "AI-native local dev environment", version = env!("CARGO_PKG_VERSION"))]
@@ -37,26 +44,18 @@ struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
 
-    /// Skip reverse proxy
-    #[arg(long, global = true)]
-    no_proxy: bool,
-
-    /// Skip SSL setup
-    #[arg(long, global = true)]
-    no_ssl: bool,
-
-    /// Disable Claude AI integration
+    /// Turn off the AI keys (`f`, `/`) in this terminal dashboard; the daemon is not changed
     #[arg(long, global = true)]
     no_ai: bool,
 
-    /// Show debug output
-    #[arg(long, short, global = true)]
-    verbose: bool,
+    /// Print exactly one JSON value (a protocol message: snapshot, action_record, logs or error)
+    #[arg(long, global = true)]
+    json: bool,
 }
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Start all (or one) project services and open TUI
+    /// Start all (or one) project's services
     Up {
         project: Option<String>,
     },
@@ -64,9 +63,14 @@ enum Commands {
     Down {
         project: Option<String>,
     },
-    /// Tail logs for a service (hint: use TUI for live logs)
+    /// Show the last log lines of a service (`project/service`) or a deploy (`deploy:project`)
     Logs {
-        target: Option<String>,
+        target: String,
+    },
+    /// Open a shell in a service directory with the service env (`.env`, YAML, Cloak)
+    Shell {
+        /// `project/service`
+        target: String,
     },
     /// Quick status (non-TUI)
     Status,
@@ -82,6 +86,38 @@ enum Commands {
     Clean,
     /// Install system dependencies and privileged helper (run once after install)
     Setup,
+    /// Run the background daemon that owns the proxy and the services
+    Daemon,
+    /// Deploy a project: show what will ship, then confirm with "y" in this terminal
+    Deploy {
+        project: String,
+    },
+    /// Run a worktree of a project next to it at `<branch>.<project domain>`, on free ports
+    Preview {
+        project: String,
+        branch: String,
+        /// The worktree folder
+        path: std::path::PathBuf,
+    },
+    /// Stop a preview started with `rundev preview`
+    PreviewStop {
+        project: String,
+        branch: String,
+    },
+    /// Print the protocol and test-contract versions as JSON (used by the test suites)
+    #[command(hide = true)]
+    Contract,
+    /// Point the login unit (LaunchAgent or systemd user unit) at this binary and load it. The bundled app
+    /// installer runs it after an update, so the daemon at login is the one inside RunDev.app.
+    #[command(hide = true)]
+    LoginUnit,
+    /// Install the privileged helper and its sudoers rule (one sudo prompt). install.sh runs it, so the helper
+    /// has one source.
+    #[command(hide = true)]
+    InstallHelper,
+    /// Draw the dashboard from a fixed demo state into SVGs plus manifest.json (README and site images).
+    #[command(hide = true)]
+    RenderTui { dir: std::path::PathBuf },
 }
 
 /// Raise the process open-file limit so the reverse proxy doesn't exhaust file
@@ -127,153 +163,84 @@ async fn main() -> Result<()> {
 
     let cli = Cli::parse();
 
+    // None of these may install anything: `contract` is the test suites' safety probe, the
+    // daemon runs unattended with no terminal for a sudo prompt, and the client commands only
+    // talk to the daemon. `doctor` and `setup` ask the daemon first, then run locally.
+    let json = cli.json;
+    let code = match &cli.command {
+        Some(Commands::Contract) => {
+            println!("{}", daemon::contract());
+            return Ok(());
+        }
+        Some(Commands::RenderTui { dir }) => {
+            tui_render::render(dir)?;
+            return Ok(());
+        }
+        Some(Commands::InstallHelper) => {
+            install_helper("  [sudo] password to install the rundev helper: ")?;
+            return Ok(());
+        }
+        Some(Commands::LoginUnit) => {
+            let path = daemon::login_unit::install()?;
+            println!("{}", path.display());
+            return Ok(());
+        }
+        Some(Commands::Daemon) => std::process::exit(daemon::run().await),
+        Some(Commands::Deploy { project }) => Some(cli::run(|| cli::deploy(project, json))),
+        Some(Commands::Shell { target }) => Some(cli::run(|| shell::shell(target))),
+        Some(Commands::Up { project }) => Some(cli::run(|| cli::up(project.as_deref(), json))),
+        Some(Commands::Down { project }) => Some(cli::run(|| cli::down(project.as_deref(), json))),
+        Some(Commands::Logs { target }) => Some(cli::run(|| cli::logs(target, json))),
+        Some(Commands::Status) => Some(cli::run(|| cli::status(json))),
+        Some(Commands::List) => Some(cli::run(|| cli::list(json))),
+        Some(Commands::Remove { project }) => Some(cli::run(|| cli::remove(project, json))),
+        Some(Commands::Clean) => Some(cli::run(|| cli::clean(json))),
+        Some(Commands::Preview { project, branch, path }) => Some(cli::run(|| cli::preview(project, branch, path, json))),
+        Some(Commands::PreviewStop { project, branch }) => Some(cli::run(|| cli::preview_stop(project, branch, json))),
+        // The daemon is asked first: a refusal or an unreachable daemon ends the command here.
+        Some(Commands::Doctor | Commands::Setup) => match cli::run(|| cli::setup_check(json)) {
+            0 => None,
+            code => Some(code),
+        },
+        None => None,
+    };
+    if let Some(code) = code {
+        std::process::exit(code);
+    }
+
     // One-time setup: install privileged helper for /etc/hosts management.
-    // Also re-runs if the sudoers file is missing pfctl (old installs lacked it).
-    if !std::path::Path::new(HELPER_PATH).exists() || !is_setup_current() {
+    // Also re-runs when the installed helper is older than this binary (0.3 granted pfctl to the user).
+    // Not for `setup` (it installs the helper itself) and not under `--json` (stdout carries one JSON value).
+    let installs_itself = json || matches!(cli.command, Some(Commands::Setup));
+    if !core::config::no_system() && !installs_itself && (!std::path::Path::new(HELPER_PATH).exists() || !is_setup_current()) {
         ensure_hosts_helper()?;
     }
 
     match cli.command {
         None => {
-            let mut state = AppState::new(cli.no_proxy, cli.no_ai);
-            state.load_projects();
+            let state = AppState::new(cli.no_ai);
             let mut terminal = tui::init()?;
             let _guard = tui::TerminalGuard;
             let result = run_app(&mut terminal, state).await;
             drop(_guard);
             result?;
         }
-
-        Some(Commands::Up { project }) => {
-            let mut state = AppState::new(cli.no_proxy, cli.no_ai);
-            state.load_projects();
-            if let Some(ref name) = project {
-                state.projects.retain(|p| p.config.name == *name);
-            }
-            if state.projects.is_empty() {
-                eprintln!("No projects found. Open `rundev` and press [a] to create one.");
-                return Ok(());
-            }
-            let mut terminal = tui::init()?;
-            let _guard = tui::TerminalGuard;
-            let result = run_app(&mut terminal, state).await;
-            drop(_guard);
-            result?;
-        }
-
-        Some(Commands::Down { project }) => {
-            let state = core::process::load_state();
-            let mut stopped = 0;
-            for (id, pid) in &state.pids {
-                if let Some(ref name) = project {
-                    if !id.starts_with(name.as_str()) { continue; }
-                }
-                unsafe { libc::kill(*pid as i32, libc::SIGTERM) };
-                println!("Stopped {} (pid {})", id, pid);
-                stopped += 1;
-            }
-            if stopped == 0 { println!("No running processes found."); }
-            // Clean up /etc/hosts entries and flush DNS so traffic returns to production
-            if project.is_none() {
-                let _ = core::hosts::cleanup_hosts();
-                println!("Cleaned /etc/hosts and flushed DNS.");
-            }
-        }
-
-        Some(Commands::Status) => cmd_status(),
-
-        Some(Commands::List) => {
-            let projects = load_all_projects();
-            if projects.is_empty() {
-                println!("No projects. Open `rundev` and press [a] to create one.");
-            } else {
-                for p in &projects {
-                    let svc_count = p.services.len();
-                    println!("  {}  ({})  {} service{}", p.name, p.domain, svc_count, if svc_count == 1 { "" } else { "s" });
-                    for (name, svc) in &p.services {
-                        let subdomain = core::config::resolve_domain(&svc.subdomain, &p.domain);
-                        let scheme = if core::ssl::cert_exists(&p.domain) { "https" } else { "http" };
-                        println!(
-                            "    {}  {}://{}  localhost:{}",
-                            name, scheme, subdomain, svc.port
-                        );
-                    }
-                }
-            }
-        }
-
-        Some(Commands::Remove { project }) => {
-            let dir = core::config::projects_dir();
-            let path = dir.join(format!("{}.yaml", project));
-            if path.exists() {
-                std::fs::remove_file(&path)?;
-                println!("Removed project '{}'", project);
-            } else {
-                eprintln!("Project '{}' not found", project);
-            }
-        }
-
-        Some(Commands::Doctor) => cmd_doctor(),
-
-        Some(Commands::Clean) => cmd_clean()?,
-
-        Some(Commands::Setup) => cmd_setup()?,
-
-        Some(Commands::Logs { target }) => {
-            let target = target.unwrap_or_else(|| "?".to_string());
-            println!("Following logs for {}...", target);
-            println!("Tip: use the TUI for live logs — `rundev up` → select service → [l]");
-        }
+        Some(Commands::Doctor) => cmd_doctor(json)?,
+        Some(Commands::Setup) => cmd_setup(json)?,
+        // Every other command returned above, through the daemon.
+        Some(_) => {}
     }
 
     Ok(())
 }
 
-fn cmd_status() {
-    let projects = load_all_projects();
-    let state = core::process::load_state();
-
-    if projects.is_empty() {
-        println!("No projects. Open `rundev` and press [a] to create one.");
-        return;
-    }
-
-    let total: usize = projects.iter().map(|p| p.services.len()).sum();
-    let running = state.pids.len();
-    println!();
-    println!("😎 run.dev — {}/{} services up", running, total);
-    println!();
-
-    for proj in &projects {
-        println!("{}  ({} services)", proj.domain, proj.services.len());
-        for (name, svc) in &proj.services {
-            let subdomain = core::config::resolve_domain(&svc.subdomain, &proj.domain);
-            let scheme = if core::ssl::cert_exists(&proj.domain) { "https" } else { "http" };
-            let id = format!("{}/{}", proj.name, name);
-            let icon = if state.pids.contains_key(&id) { "🟢" } else { "⚫" };
-            println!(
-                "  {} {:<14} {}://{:<30} localhost:{}",
-                icon, name, scheme, subdomain, svc.port
-            );
-        }
-        println!();
-    }
-}
-
-fn cmd_doctor() {
-    println!("=== rundev doctor ===\n");
-
+/// `rundev doctor`: local checks next to the daemon's `setup_check`. With `--json` it prints that `action_record`
+/// with the local checks added as `result.local`, one JSON value (review C27).
+fn cmd_doctor(json: bool) -> Result<()> {
     let hosts_ok = std::path::Path::new("/etc/hosts").exists();
-    println!("hosts:     {}", if hosts_ok { "✅ /etc/hosts exists" } else { "❌ not found" });
-
     let mkcert_ok = core::ssl::mkcert_available();
-    println!("mkcert:    {}", if mkcert_ok { "✅ installed (trusted HTTPS)" } else { "⚠️  not found — run: brew install mkcert && mkcert -install" });
-
     let port_80 = std::net::TcpListener::bind("127.0.0.1:80").is_ok();
     let port_1111 = std::net::TcpListener::bind("127.0.0.1:1111").is_ok();
-    println!("port 80:   {}", if port_80 { "✅ available" } else { "⚠️  in use" });
-    println!("port 1111: {}", if port_1111 { "✅ available" } else { "⚠️  in use" });
-
     // Is the 80→1111 redirect actually routing to our listener? This catches the
     // "proxy shows running but domains stop resolving" failure: pf/iptables rules
     // go stale (sleep/wake on macOS, Docker/firewalld on Linux). A loopback connect
@@ -283,6 +250,28 @@ fn cmd_doctor() {
         std::time::Duration::from_millis(500),
     )
     .is_ok();
+    let projects = load_all_projects();
+
+    if json {
+        let mut report = cli::setup_report()?;
+        let certs: Vec<serde_json::Value> = projects
+            .iter()
+            .map(|p| serde_json::json!({"project": p.name, "domain": p.domain, "certificate": core::ssl::cert_exists(&p.domain)}))
+            .collect();
+        report["action"]["result"]["local"] = serde_json::json!({
+            "hosts_file": hosts_ok, "port_80_free": port_80, "port_1111_free": port_1111,
+            "redirect_routes": redirect_ok, "mkcert": mkcert_ok,
+            "config_dir": core::config::projects_dir().display().to_string(), "projects": certs,
+        });
+        println!("{report}");
+        return Ok(());
+    }
+
+    println!("=== rundev doctor ===\n");
+    println!("hosts:     {}", if hosts_ok { "✅ /etc/hosts exists" } else { "❌ not found" });
+    println!("mkcert:    {}", if mkcert_ok { "✅ installed (trusted HTTPS)" } else { "⚠️  not found — run: brew install mkcert && mkcert -install" });
+    println!("port 80:   {}", if port_80 { "✅ available" } else { "⚠️  in use" });
+    println!("port 1111: {}", if port_1111 { "✅ available" } else { "⚠️  in use" });
     println!(
         "redirect:  {}",
         if redirect_ok {
@@ -291,95 +280,60 @@ fn cmd_doctor() {
             "⚠️  :80 not routed — if rundev is running, the redirect went stale (restart or run `rundev setup`)"
         }
     );
-
-    let config_dir = core::config::projects_dir();
-    let projects = load_all_projects();
-    println!("config:    {}", config_dir.display());
+    println!("config:    {}", core::config::projects_dir().display());
     println!("projects:  {}", projects.len());
-
     for p in &projects {
         let cert_ok = core::ssl::cert_exists(&p.domain);
-        println!(
-            "  {} {}  certs: {}",
-            p.name,
-            p.domain,
-            if cert_ok { "✅" } else { "⚠️  none" }
-        );
+        println!("  {} {}  certs: {}", p.name, p.domain, if cert_ok { "✅" } else { "⚠️  none" });
     }
-}
-
-fn cmd_clean() -> Result<()> {
-    println!("Cleaning up run.dev...");
-    core::hosts::cleanup_hosts()?;
-    println!("✅ Removed /etc/hosts entries");
-
-    let state = core::process::load_state();
-    for (id, pid) in &state.pids {
-        unsafe { libc::kill(*pid as i32, libc::SIGTERM) };
-        println!("Stopped {}", id);
-    }
-
-    println!("Done.");
     Ok(())
 }
 
-fn cmd_setup() -> Result<()> {
-    println!("=== rundev setup ===\n");
+/// `rundev setup`. sudo asks for the password on the terminal, not stdout, so `--json` does the same work: the progress
+/// goes to stderr and stdout gets one value, the daemon's `setup_check` after setup (review C27).
+fn cmd_setup(json: bool) -> Result<()> {
+    macro_rules! say {
+        ($($arg:tt)*) => { if json { eprintln!($($arg)*) } else { println!($($arg)*) } };
+    }
+    say!("=== rundev setup ===\n");
 
     // ── 0. mkcert CA ─────────────────────────────────────────────────────────
-    println!("\nSetting up mkcert (trusted local HTTPS)...");
+    say!("\nSetting up mkcert (trusted local HTTPS)...");
     if !core::ssl::mkcert_available() {
         // Auto-install mkcert via brew on macOS
-        let brew_ok = std::process::Command::new("brew")
+        let brew_ok = crate::core::tools::command("brew")
             .args(["install", "mkcert", "nss"])
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
         if !brew_ok {
-            println!("⚠️  Could not install mkcert — install manually: brew install mkcert && mkcert -install");
+            say!("⚠️  Could not install mkcert — install manually: brew install mkcert && mkcert -install");
         }
     }
     if core::ssl::mkcert_available() {
         match core::ssl::mkcert_install_ca() {
-            Ok(_) => println!("✅ mkcert CA trusted — HTTPS will work without browser warnings"),
-            Err(e) => println!("⚠️  mkcert -install failed: {}", e),
+            Ok(_) => say!("✅ mkcert CA trusted — HTTPS will work without browser warnings"),
+            Err(e) => say!("⚠️  mkcert -install failed: {}", e),
         }
     }
 
-    // ── 1. Privileged hosts helper ───────────────────────────────────────────
-    println!("\nInstalling privileged hosts helper (requires your password once)...");
-
-    let helper_script = HELPER_SCRIPT;
-    let sudoers = sudoers_line();
-
-    let tmp_helper  = std::env::temp_dir().join("rundev-hosts-helper");
-    let tmp_sudoers = std::env::temp_dir().join("rundev-sudoers");
-    std::fs::write(&tmp_helper, helper_script)?;
-    std::fs::write(&tmp_sudoers, &sudoers)?;
-
-    let install_cmd = format!(
-        "cp '{}' '{}' && chmod 755 '{}' && cp '{}' /etc/sudoers.d/rundev && chmod 440 /etc/sudoers.d/rundev",
-        tmp_helper.display(), HELPER_PATH, HELPER_PATH,
-        tmp_sudoers.display()
-    );
-
-    let status = std::process::Command::new("sudo")
-        .args(["sh", "-c", &install_cmd])
-        .status()?;
-
-    let _ = std::fs::remove_file(&tmp_helper);
-    let _ = std::fs::remove_file(&tmp_sudoers);
-
-    if !status.success() {
-        anyhow::bail!("Failed to install privileged helper");
-    }
-    println!("✅ Privileged hosts helper installed — no more password prompts");
+    // ── 1. Privileged helper ─────────────────────────────────────────────────
+    say!("\nInstalling the privileged helper (requires your password once)...");
+    install_helper("  [sudo] password to install the rundev helper: ")?;
+    say!("✅ Privileged helper installed — no more password prompts");
 
     // ── 3. Port forwarding ───────────────────────────────────────────────────
-    println!("\nSetting up port forwarding (80 → 1111, 443 → 1112)...");
+    say!("\nSetting up port forwarding (80 → 1111, 443 → 1112)...");
     match core::proxy::setup_port_forwarding() {
-        Ok(_) => println!("✅ Port forwarding active — browser traffic will route correctly"),
-        Err(e) => println!("⚠️  Port forwarding setup failed: {}\n   HTTP proxy will still work on :1111", e),
+        Ok(_) => say!("✅ Port forwarding active — browser traffic will route correctly"),
+        Err(e) => say!("⚠️  Port forwarding setup failed: {}\n   HTTP proxy will still work on :1111", e),
+    }
+
+    // ── 4. Login unit for the daemon ─────────────────────────────────────────
+    say!("\nInstalling the login unit that starts `rundev daemon`...");
+    match daemon::login_unit::install() {
+        Ok(path) => say!("✅ Daemon starts at login ({})", path.display()),
+        Err(e) => say!("⚠️  Login unit not installed: {}\n   Start it by hand with `rundev daemon`", e),
     }
 
     // Write sentinel so `rundev` never prompts for helper install again
@@ -389,12 +343,13 @@ fn cmd_setup() -> Result<()> {
     }
     let _ = std::fs::write(&sentinel, "");
 
-    println!("\n✨ run.dev is ready. Run `rundev` to start.\n");
+    say!("\n✨ run.dev is ready. Run `rundev` to start.\n");
+    if json {
+        println!("{}", cli::setup_report()?);
+    }
     Ok(())
 }
 
-/// Returns true if /etc/sudoers.d/rundev already grants passwordless port-forwarding
-/// commands (pfctl on macOS, iptables on Linux). Used to detect stale installs.
 /// Path to a user-readable sentinel file written after successful helper install.
 /// We can't read /etc/sudoers.d/rundev (root-only 440), so we use this instead.
 fn setup_sentinel_path() -> std::path::PathBuf {
@@ -408,17 +363,6 @@ fn is_setup_current() -> bool {
     setup_sentinel_path().exists() && is_helper_current()
 }
 
-/// Returns the platform-specific sudoers NOPASSWD line for rundev's privileged operations.
-fn sudoers_line() -> String {
-    let user = whoami();
-    #[cfg(target_os = "macos")]
-    return format!("# rundev sudoers\n{} ALL=(ALL) NOPASSWD: {}, /sbin/pfctl\n", user, HELPER_PATH);
-    #[cfg(target_os = "linux")]
-    return format!("# rundev sudoers\n{} ALL=(ALL) NOPASSWD: {}, /sbin/iptables, /usr/sbin/iptables, /sbin/iptables-save\n", user, HELPER_PATH);
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    format!("# rundev sudoers\n{} ALL=(ALL) NOPASSWD: {}\n", user, HELPER_PATH)
-}
-
 /// Install the privileged /etc/hosts helper the first time rundev is run.
 /// Runs before the TUI so the sudo prompt appears cleanly in the terminal.
 fn ensure_hosts_helper() -> Result<()> {
@@ -427,31 +371,9 @@ fn ensure_hosts_helper() -> Result<()> {
     println!("  This installs a tiny helper so you'll never be prompted again.");
     println!();
 
-    let helper_script = HELPER_SCRIPT;
-    let sudoers = sudoers_line();
-
-    let tmp_helper  = std::env::temp_dir().join("rundev-hosts-helper");
-    let tmp_sudoers = std::env::temp_dir().join("rundev-sudoers");
-    std::fs::write(&tmp_helper, helper_script)?;
-    std::fs::write(&tmp_sudoers, &sudoers)?;
-
-    let install_cmd = format!(
-        "cp '{}' '{}' && chmod 755 '{}' && cp '{}' /etc/sudoers.d/rundev && chmod 440 /etc/sudoers.d/rundev",
-        tmp_helper.display(), HELPER_PATH, HELPER_PATH,
-        tmp_sudoers.display()
-    );
-
-    let status = std::process::Command::new("sudo")
-        .args(["-p", "  [sudo] password to install rundev helper: ", "sh", "-c", &install_cmd])
-        .status()?;
-
-    let _ = std::fs::remove_file(&tmp_helper);
-    let _ = std::fs::remove_file(&tmp_sudoers);
-
-    if status.success() {
-        println!("  ✅ Helper installed — no more prompts.\n");
-    } else {
-        eprintln!("  ⚠️  Helper install failed. /etc/hosts updates may require manual steps.");
+    match install_helper("  [sudo] password to install rundev helper: ") {
+        Ok(()) => println!("  ✅ Helper installed — no more prompts.\n"),
+        Err(e) => eprintln!("  ⚠️  {e}. /etc/hosts updates need `rundev setup`."),
     }
 
     // Set up port forwarding (80→8080, 443→8443) so browser traffic reaches the proxy.
@@ -479,3 +401,15 @@ fn whoami() -> String {
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|| std::env::var("USER").unwrap_or_else(|_| "nobody".to_string()))
 }
+/// Install the privileged helper and its sudoers rule with one `sudo` prompt (setup, first run and install.sh
+/// all come here). Both files travel inside the root command; nothing is staged where the owner can write.
+fn install_helper(prompt: &str) -> Result<()> {
+    let status = std::process::Command::new("/usr/bin/sudo")
+        .args(["-p", prompt, "sh", "-c", &core::hosts::install_command(&whoami())])
+        .status()?;
+    if !status.success() {
+        anyhow::bail!("Failed to install the privileged helper");
+    }
+    Ok(())
+}
+

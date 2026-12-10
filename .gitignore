@@ -10,3 +10,10 @@ rundev-linux-aarch64
 Cross.toml
 # graphify knowledge graph (generated, rebuilt automatically)
 graphify-out/
+scripts/forbidden-names.txt
+macos/.build/
+dist/
+
+# Design captures: 40 MB of screenshots and third-party reference shots; kept locally, never published
+docs/design/shots/
+docs/design/refs/

@@ -1,0 +1,7 @@
+{
+  "req": 4,
+  "topics": [
+    "resources"
+  ],
+  "type": "unsubscribe"
+}

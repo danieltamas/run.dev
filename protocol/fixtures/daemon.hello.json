@@ -1,0 +1,9 @@
+{
+  "pid": 39001,
+  "protocol": {
+    "major": 1,
+    "minor": 0
+  },
+  "type": "hello",
+  "version": "0.4.0"
+}

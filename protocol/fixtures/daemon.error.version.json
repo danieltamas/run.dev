@@ -1,0 +1,5 @@
+{
+  "code": "version",
+  "message": "protocol 2.0 is not supported by daemon protocol 1.0",
+  "type": "error"
+}

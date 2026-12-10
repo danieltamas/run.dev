@@ -1,0 +1,13 @@
+{
+  "action": "preview",
+  "args": {
+    "branch": "feat-login",
+    "path": "/Users/demo/code/harbor-wt/feat-login"
+  },
+  "id": "preview:harbor/feat-login",
+  "req": 12,
+  "target": {
+    "project": "harbor"
+  },
+  "type": "action"
+}

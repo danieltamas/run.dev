@@ -1,0 +1,19 @@
+{
+  "config": {
+    "domain": "lumen.local",
+    "name": "lumen",
+    "services": {
+      "app": {
+        "command": "cargo run",
+        "env": {},
+        "path": "/Users/demo/code/lumen",
+        "port": 4200,
+        "subdomain": ""
+      }
+    }
+  },
+  "project": "lumen",
+  "req": 14,
+  "revision": "new",
+  "type": "edit"
+}

@@ -1,0 +1,15 @@
+{
+  "kind": "service",
+  "project": "harbor",
+  "seq": 413,
+  "service": {
+    "domain": "harbor.local",
+    "exit_code": 1,
+    "name": "web",
+    "port": 4101,
+    "reason": "port 4101 is already in use",
+    "restarts": 2,
+    "status": "crashed"
+  },
+  "type": "event"
+}

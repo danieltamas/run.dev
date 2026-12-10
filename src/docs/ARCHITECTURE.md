@@ -160,11 +160,6 @@ Domains live at the **service level**, not the project level. Each service indep
     │     └── auto-renew if cert expires within 30 days
     └── spawn_process() — start the child process
 
-[p] pause routing
-    ├── proc.proxied = false
-    ├── update_hosts_for_state() — removes domain from /etc/hosts
-    └── process keeps running (traffic goes to production DNS)
-
 [x] stop service
     ├── proc.proxied = false
     ├── update_hosts_for_state() — removes domain from /etc/hosts
@@ -182,7 +177,7 @@ Domains live at the **service level**, not the project level. Each service indep
     └── spawn_process()
 ```
 
-`update_hosts_for_state` rebuilds `/etc/hosts` from scratch based on all currently `proxied = true` services. If no services are proxied, it calls `cleanup_hosts()` to remove all rundev entries.
+`update_hosts_for_state` rebuilds `/etc/hosts` from scratch based on all currently `proxied = true` services. If no services are proxied, it calls `cleanup_hosts()` to remove all Run.dev entries.
 
 ### Request Routing (Browser → Service)
 
@@ -252,7 +247,7 @@ spawn_process()
 
 ### Secret Injection (dotenv Preload + Cloak Integration)
 
-Many Node.js apps use the `dotenv` pattern — reading `.env` from disk at startup. This conflicts with keeping secrets off disk (away from AI agents). rundev solves this with a two-layer approach:
+Many Node.js apps use the `dotenv` pattern — reading `.env` from disk at startup. This conflicts with keeping secrets off disk (away from AI agents). Run.dev solves this with a two-layer approach:
 
 ```
 spawn_process()
@@ -274,7 +269,7 @@ spawn_process()
           └── Inject env vars directly via Command::envs()
 ```
 
-**Cloak integration is optional.** If `.cloak` marker exists in the service directory and the `cloak` binary is in PATH, rundev calls `cloak export` (which requires Touch ID or password auth). The decrypted env vars are merged with any vars from the rundev YAML config. If Cloak is not installed, rundev falls back to YAML-only env vars.
+**Cloak integration is optional.** If `.cloak` marker exists in the service directory and the `cloak` binary is in PATH, Run.dev calls `cloak export` (which requires Touch ID or password auth). The decrypted env vars are merged with any vars from the rundev YAML config. If Cloak is not installed, Run.dev falls back to YAML-only env vars.
 
 **The preload script** (`core/node_preload.js`) monkey-patches `fs.readFileSync`, `fs.readFile`, and `fs.promises.readFile`. When the app (via dotenv or any framework's built-in env loader) reads a `.env*` file, the preload intercepts the result and merges in secrets from `__RUNDEV_ENV`. Existing keys are overridden; new keys are appended. The `__RUNDEV_ENV` var is deleted from `process.env` after the preload reads it.
 
@@ -418,7 +413,7 @@ The `ai` feature (default: on) gates `reqwest` and Claude integration. When disa
 
 ### 3. Privileged Helper for /etc/hosts
 
-Instead of requiring `sudo` on every hosts update, a small shell script (`/usr/local/bin/rundev-hosts-helper`) is installed once with a NOPASSWD sudoers rule. The app pipes new hosts content to it via stdin. After writing, the helper flushes the DNS cache (macOS: `dscacheutil -flushcache` + `killall -HUP mDNSResponder`, Linux: `resolvectl flush-caches`).
+Instead of requiring `sudo` on every hosts update, a small root-owned shell script (`/opt/rundev/rundev-helper`) is installed once by `rundev setup` (or by `install.sh`, which calls a hidden install command of the binary). The sudoers rule grants exactly three command lines: `rundev-helper hosts` (reads the loopback entries of the managed block on stdin and refuses any other line), `rundev-helper clear` (removes the block) and `rundev-helper forward` (loads the fixed 80 to 1111 and 443 to 1112 redirect into run.dev's own pf anchor, or adds the loopback iptables rules on Linux; the main pf ruleset is never flushed). `rundev setup` puts `rdr-anchor "rundev"` into `/etc/pf.conf` next to the system's translation anchors, checked with `pfctl -nf` before the file is replaced. There is no pfctl or iptables grant, and lines outside the managed block never change. After writing, the helper flushes the DNS cache (macOS: `dscacheutil -flushcache` + `killall -HUP mDNSResponder`, Linux: `resolvectl flush-caches`).
 
 ### 3a. Installer Safety
 
@@ -466,19 +461,24 @@ Error messages use a casual tone with actionable suggestions:
 Both `rundev` and `run.dev` work (symlink installed by `make install` / `install.sh`).
 
 ```
-rundev                    # Open TUI dashboard
-rundev up [project]       # Start project(s) and open TUI
-rundev down [project]     # Stop project(s)
-rundev status             # Quick status (no TUI)
-rundev list               # List all projects and their services
-rundev remove <project>   # Delete a project config
-rundev doctor             # Health check: ports, certs, hosts, helper, mkcert
-rundev clean              # Stop everything, remove /etc/hosts entries
-rundev setup              # Install privileged helper + mkcert + port forwarding
-rundev logs [target]      # Hints to use TUI instead
+rundev                      # Open the TUI dashboard
+rundev up [project]         # Start project(s)
+rundev down [project]       # Stop project(s)
+rundev status               # Quick status check (no TUI)
+rundev list                 # List all projects and services
+rundev logs <project/svc>   # Last log lines (or deploy:<project> for a deploy log)
+rundev shell <project/svc>  # Shell in the service dir with its env (.env, YAML, Cloak)
+rundev deploy <project>     # Show what ships, then confirm with "y" (needs a terminal)
+rundev preview <project> <branch> <path>  # Run a worktree at <branch>.<domain> on free ports
+rundev preview-stop <project> <branch>   # Stop that preview
+rundev remove <project>     # Delete a project config
+rundev doctor               # Health check — ports, certs, hosts, helper, redirect
+rundev clean                # Stop everything, remove /etc/hosts entries
+rundev setup                # Re-install privileged helper + port forwarding + login unit
+rundev daemon               # The background engine (started at login and by any command)
 ```
 
-**Flags**: `--no-proxy`, `--no-ssl`, `--no-ai`, `-v/--verbose`
+**Flags**: `--json`, `--no-ai` (turns off the AI keys in the terminal dashboard)
 
 ---
 
@@ -486,22 +486,23 @@ rundev logs [target]      # Hints to use TUI instead
 
 | Key | Action |
 |-----|--------|
-| `j`/`k`/`↑`/`↓` | Navigate project/service list |
-| `Enter` | Expand/collapse project |
-| `a` | Add project (nothing selected) or service (project selected) |
-| `s` | Start selected service |
-| `x` | Stop selected service |
-| `p` | Pause routing — removes domain from /etc/hosts, process keeps running |
-| `r` | Restart selected service |
-| `t` | Open `$SHELL` at service working dir (TUI suspends, resumes on exit) |
-| `f` | Execute auto-fix for crashed service |
-| `l` | Toggle log panel (j/k or scroll wheel scrolls; newest lines at bottom) |
-| `c` / `y` | Copy the selected service's full log buffer to the clipboard |
-| `/` | Focus command bar (ask Claude a question) |
-| `Tab` | Cycle panels |
-| `Esc` | Clear log selection, else cancel/deselect/close |
-| `q` | Quit TUI (services keep running) |
-| `Q` | Quit and stop all services |
+| `j` / `k` | Navigate up/down |
+| `Enter` | Expand/collapse a project; on a service, open its menu |
+| `a` | Add project or service |
+| `n` | New project |
+| `e` | Rename the selected project or edit the selected service |
+| `s` | Start the selected service (on a project row: every service of the project) |
+| `x` | Stop the selected service (on a project row: the whole project) |
+| `r` | Restart the selected service (on a project row: the whole project) |
+| `f` | Auto-fix crashed service |
+| `l` / `Tab` | Toggle log panel |
+| `c` / `y` | Copy the selected service's logs to the clipboard |
+| `t` | Shell in the service directory with its env (`rundev shell`) |
+| `d` | Deploy the selected project: first press shows what ships, second press confirms |
+| `Delete` / `Backspace` | Delete the selected project or service (asks first) |
+| `/` | Ask Claude a question |
+| `q` | Quit: `l` leaves everything running, `s` stops everything |
+| `Q` | Quit and stop everything |
 
 Mouse: click rows to select/expand, scroll wheel scrolls logs or navigates list.
 Drag inside the log panel to select log text — since the TUI captures the mouse,

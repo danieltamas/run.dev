@@ -1300,6 +1300,7 @@ dependencies = [
  "ratatui",
  "rcgen",
  "reqwest",
+ "ring",
  "rustls",
  "rustls-pemfile",
  "serde",

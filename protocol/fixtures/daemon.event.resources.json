@@ -1,0 +1,12 @@
+{
+  "kind": "resources",
+  "seq": 421,
+  "services": [
+    {
+      "cpu_permille": 12,
+      "id": "harbor/api",
+      "rss_bytes": 88080384
+    }
+  ],
+  "type": "event"
+}

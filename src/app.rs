@@ -1,9 +1,8 @@
 //! Application state, event loop, and wizard state machine.
 //!
-//! This is the core of run.dev's runtime. It owns the [`AppState`] struct and
-//! drives the main event loop: polling terminal events, ticking the resource
-//! monitor, receiving AI responses, and routing keyboard/mouse input to the
-//! correct handler.
+//! The dashboard is a client of `rundev daemon` (U3): it renders the [`AppState`] that
+//! `app_sync` mirrors from daemon snapshots and events, and turns keys into daemon actions
+//! and edits. It never spawns a service, writes a project file or touches the proxy.
 //!
 //! The wizard flow is modelled as a [`WizardState`] enum, with each variant
 //! representing one step in the project/service creation or rename journey.
@@ -17,35 +16,23 @@ use crossterm::event::{
 };
 use futures::StreamExt;
 use ratatui::layout::Rect;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::mpsc;
 use tokio::time::interval;
 
-use crate::ai::diagnose::{answer_question, diagnose_crash};
-use crate::ai::mood::{auto_fix_action, calculate_mood, categorize_error, execute_fix, Mood};
-use crate::core::config::{load_all_projects, save_project, ProjectConfig, ServiceConfig};
-use crate::core::hosts::{cleanup_hosts, update_hosts};
-use crate::core::process::{
-    kill_orphaned_pids, load_state, pid_exists, restart_process, spawn_process, stop_process,
-    ManagedProcess,
-    ProcessStatus, SharedProcess,
-};
-use crate::core::proxy::{activate_port_forwarding, new_route_table, redirect_reachable, run_proxy, run_https_proxy, self_heal_once, update_routes, ProxyRoute, RouteTable};
-use crate::core::resources::ResourceMonitor;
+use crate::ai::mood::{calculate_mood, Mood};
+use crate::app_sync::PendingDeploy;
+use crate::core::config::{ProjectConfig, ServiceConfig};
+use crate::core::process::ManagedProcess;
+#[cfg(test)]
+use crate::core::process::{recent_log_tail, wrap_command_with_nvm};
 use crate::core::scanner::{clean_service_name, detect_commands, DetectedCommand};
-use crate::core::ssl::ensure_ssl;
-
-/// Shown in the error bar while the 80/443 → 1111/1112 redirect is down and the
-/// self-heal task is re-applying port forwarding. Set and cleared automatically
-/// by the run loop from the shared reachability flag — never set by the user, so
-/// we only touch the error bar when it's free and only clear our own message.
-const PROXY_STALE_MSG: &str =
-    "port forwarding inactive — re-applying; if this persists, run `rundev setup`";
+use crate::tui_link::{check_hello, DaemonLink};
 
 /// The UI ticks every 100 ms. A gap this long between ticks means the machine
 /// slept or the process was suspended, which can leave the screen corrupted.
@@ -117,10 +104,15 @@ pub enum WizardState {
 
     // Delete confirmation
     /// `service_name` = None means delete the whole project; Some means delete that service.
-    ConfirmDelete { project_idx: usize, service_name: Option<String>, display_name: String },
+    /// Holds the project by name: other clients add and remove projects while the prompt is open, so an index could
+    /// name a different project by the time `y` is pressed (review C2).
+    ConfirmDelete { project: String, service_name: Option<String>, display_name: String },
 
     // Service context menu (opened with Enter on a selected service)
     ServiceMenu { project_idx: usize, service_idx: usize },
+
+    // `q`: leave everything running, or stop everything (a daemon action)
+    QuitPrompt,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -135,6 +127,18 @@ pub enum EditField {
 impl WizardState {
     pub fn is_active(&self) -> bool {
         !matches!(self, WizardState::Inactive)
+    }
+
+    /// Dialogs that point at a project by its place in the list; they must close when that list changes.
+    pub fn holds_project_index(&self) -> bool {
+        matches!(
+            self,
+            WizardState::RenameProject { .. }
+                | WizardState::RenameService { .. }
+                | WizardState::EditServiceMenu { .. }
+                | WizardState::EditServiceField { .. }
+                | WizardState::ServiceMenu { .. }
+        )
     }
 }
 
@@ -203,17 +207,16 @@ impl LogSelection {
 
 // ── Project/service views ──────────────────────────────────────────────────────
 
+/// One project as the daemon reports it. `processes` mirror the daemon's services (in name
+/// order) so the panels render them; they are never spawned here.
 pub struct ProjectView {
     pub config: ProjectConfig,
     pub processes: Vec<ManagedProcess>,
-    pub shared: Vec<SharedProcess>,
     pub expanded: bool,
 }
 
-/// Request to shell out to a service's working directory.
+/// Request to open `rundev shell <project>/<service>` with the TUI suspended.
 pub struct ShellOutRequest {
-    pub working_dir: std::path::PathBuf,
-    pub env: std::collections::HashMap<String, String>,
     pub service_name: String,
 }
 
@@ -243,20 +246,31 @@ pub struct AppState {
     pub error_message: Option<String>,
     pub mood: Mood,
     pub proxy_running: bool,
-    pub no_proxy: bool,
     pub no_ai: bool,
     pub should_quit: bool,
-    pub quit_stop_all: bool,
     pub row_map: Vec<RowInfo>,
     pub ai_tx: Option<mpsc::Sender<String>>,
     pub wizard: WizardState,
     pub shell_out_request: Option<ShellOutRequest>,
     /// Set to `true` to force a full terminal clear before the next draw.
     pub needs_clear: bool,
+    /// The daemon connection; every action and edit goes through it.
+    pub link: Option<Arc<DaemonLink>>,
+    /// The revision of each project file as last reported, sent with every edit.
+    pub revisions: HashMap<String, String>,
+    pub pending_deploy: Option<PendingDeploy>,
+    pub deploy_prepare_req: Option<u64>,
+    /// Quit once the reply to this request (a `stop_all`) arrives.
+    pub quit_after_req: Option<u64>,
+    /// RunDev.app is connected to the same daemon.
+    pub app_connected: bool,
+    /// Log and resource subscriptions are sent after the first snapshot.
+    pub subscribed: bool,
+    pub frame_log: Option<PathBuf>,
 }
 
 impl AppState {
-    pub fn new(no_proxy: bool, no_ai: bool) -> Self {
+    pub fn new(no_ai: bool) -> Self {
         Self {
             projects: vec![],
             selected_project: 0,
@@ -272,74 +286,22 @@ impl AppState {
             error_message: None,
             mood: Mood::Flatlined,
             proxy_running: false,
-            no_proxy,
             no_ai,
             should_quit: false,
-            quit_stop_all: false,
             row_map: vec![],
             ai_tx: None,
             wizard: WizardState::Inactive,
             shell_out_request: None,
             needs_clear: false,
+            link: None,
+            revisions: HashMap::new(),
+            pending_deploy: None,
+            deploy_prepare_req: None,
+            quit_after_req: None,
+            app_connected: false,
+            subscribed: false,
+            frame_log: std::env::var_os("RUNDEV_TUI_FRAME_LOG").map(PathBuf::from),
         }
-    }
-
-    pub fn load_projects(&mut self) {
-        let configs = load_all_projects();
-        let saved = load_state();
-
-        for config in configs {
-            self.add_project_view(config, &saved.pids);
-        }
-    }
-
-    pub fn add_project_view(
-        &mut self,
-        config: ProjectConfig,
-        saved_pids: &HashMap<String, u32>,
-    ) {
-        let mut processes = vec![];
-        let mut shared_procs = vec![];
-
-        for (svc_name, svc_config) in &config.services {
-            let id = format!("{}/{}", config.name, svc_name);
-            let working_dir = PathBuf::from(&svc_config.path);
-
-            // Wrap command with nvm if a node_version is specified
-            let command = wrap_command_with_nvm(&svc_config.command, &svc_config.node_version);
-
-            let mut proc = ManagedProcess::new(
-                id.clone(),
-                command,
-                working_dir,
-                svc_config.port,
-                svc_config.env.clone(),
-            );
-            if let Some(&pid) = saved_pids.get(&id) {
-                if pid_exists(pid) {
-                    proc.pid = Some(pid);
-                    proc.status = ProcessStatus::Running;
-                    proc.proxied = true;
-                } else {
-                    proc.status = ProcessStatus::Crashed {
-                        exit_code: -1,
-                        stderr_tail: "process died while run.dev was closed".to_string(),
-                    };
-                    proc.crash_count = 1;
-                }
-            }
-
-            let shared = Arc::new(Mutex::new(proc.clone()));
-            processes.push(proc);
-            shared_procs.push(shared);
-        }
-
-        self.projects.push(ProjectView {
-            config,
-            processes,
-            shared: shared_procs,
-            expanded: true,
-        });
     }
 
     pub fn recalculate_mood(&mut self) {
@@ -355,12 +317,6 @@ impl AppState {
         let proj = self.projects.get(self.selected_project)?;
         let idx = self.selected_service?;
         proj.processes.get(idx)
-    }
-
-    pub fn selected_service_shared(&self) -> Option<SharedProcess> {
-        let proj = self.projects.get(self.selected_project)?;
-        let idx = self.selected_service.unwrap_or(0);
-        proj.shared.get(idx).cloned()
     }
 
     /// The full log buffer of the service the log panel is showing, ANSI-stripped
@@ -416,118 +372,22 @@ pub async fn run_app(
     let (ai_tx, mut ai_rx) = mpsc::channel::<String>(16);
     state.ai_tx = Some(ai_tx);
 
-    let route_table = new_route_table();
-
-    // Shared health of the port-forward redirect, updated by the self-heal task
-    // below and read by the run loop to keep the dashboard honest. Starts `true`
-    // so the UI doesn't flash a warning before the first probe (~5s in).
-    let proxy_reachable = Arc::new(AtomicBool::new(true));
-
-    if !state.no_proxy {
-        // Ensure SSL certs exist for all project domains before starting the HTTPS proxy.
-        // Generate SSL certs for all project domains before starting the HTTPS
-        // proxy (which loads them from disk at startup). Runs in a blocking
-        // thread so it doesn't stall the async executor, but we await it so
-        // certs are on disk before SniCertResolver scans the directory.
-        let domains: Vec<String> = state.projects.iter()
-            .flat_map(|pv| pv.config.all_domains())
-            .collect();
-        let ssl_result = tokio::task::spawn_blocking(move || {
-            let mut errors = vec![];
-            for domain in domains {
-                if let Err(e) = ensure_ssl(&domain) {
-                    errors.push(format!("SSL {}: {}", domain, e));
-                }
-            }
-            errors
-        }).await.unwrap_or_default();
-
-        if !ssl_result.is_empty() {
-            state.error_message = Some(format!("SSL: {}", ssl_result.join("; ")));
-        }
-
-        // Try to forward ports 80/443 → 1111/1112 via pfctl (setup by `rundev setup`)
-        activate_port_forwarding();
-
-        let rt = route_table.clone();
-        tokio::spawn(async move {
-            if let Err(e) = run_proxy(rt, 1111).await {
-                eprintln!("HTTP proxy failed: {}", e);
-            }
-        });
-
-        let rt2 = route_table.clone();
-        tokio::spawn(async move {
-            if let Err(e) = run_https_proxy(rt2, 1112).await {
-                eprintln!("HTTPS proxy failed: {}", e);
-            }
-        });
-
-        // Self-heal the port-forward redirect. The pfctl (macOS) / iptables (Linux)
-        // rules silently go stale after sleep/wake or when Docker/firewalld reload
-        // their own tables: the listeners stay up, but browser traffic to :80/:443
-        // stops reaching them, so domains die until the user restarts rundev. Probe
-        // every 5s and re-apply *only* when the redirect is actually down — that
-        // avoids sudo spam and avoids needlessly flushing other tools' nat rules.
-        // Re-application reuses the existing NOPASSWD pfctl/iptables path (granted by
-        // `rundev setup`), so it adds no new privileged surface.
-        let reachable_bg = proxy_reachable.clone();
-        tokio::spawn(async move {
-            let mut probe = interval(Duration::from_secs(5));
-            probe.tick().await; // consume the immediate first tick
-            loop {
-                probe.tick().await;
-                let ok = self_heal_once(redirect_reachable, || async {
-                    // activate_port_forwarding shells out synchronously to
-                    // `sudo -n pfctl`/`iptables`; run it off-runtime so a slow
-                    // pfctl can never stall the proxy or render loop.
-                    let _ = tokio::task::spawn_blocking(activate_port_forwarding).await;
-                })
-                .await;
-                reachable_bg.store(ok, Ordering::Relaxed);
-            }
-        });
-
-        state.proxy_running = true;
+    // The daemon owns the proxy and the services; the dashboard only shows them and sends
+    // actions. Its first message is `hello`, then a snapshot fills the panels.
+    let (link, mut daemon) = DaemonLink::connect().await?;
+    match daemon.recv().await {
+        Some(hello) => check_hello(&hello)?,
+        None => anyhow::bail!("the rundev daemon closed the connection"),
     }
+    state.link = Some(Arc::new(link));
 
-    // Kill orphaned processes from any previous session (e.g. after a crash).
-    kill_orphaned_pids().await;
-
-    // Clean /etc/hosts immediately — remove stale entries from previous sessions
-    // (e.g. after a crash or kill -9 where graceful_shutdown never ran).
-    // Only running services (with live PIDs) will have proxied=true at this point.
-    update_hosts_for_state(&mut state);
-
-    sync_proxy_routes(&state, &route_table).await;
-
-    let mut resource_monitor = ResourceMonitor::new();
     let mut tick = interval(Duration::from_millis(100));
-    let mut resource_tick: u8 = 0;
     let mut last_tick = SystemTime::now();
     let mut events = EventStream::new();
     state.needs_clear = true; // Force full clear on first frame
 
     loop {
-        sync_process_states(&mut state).await;
         state.recalculate_mood();
-
-        // Keep the dashboard honest about the proxy: `proxy_running` now tracks
-        // whether the redirect actually reaches our listeners, not just that we
-        // spawned them. Surface a transient warning in the (otherwise free) error
-        // bar while the self-heal task re-applies forwarding, and clear our own
-        // message once domains are reachable again — without clobbering real errors.
-        if !state.no_proxy {
-            let reachable = proxy_reachable.load(Ordering::Relaxed);
-            state.proxy_running = reachable;
-            if !reachable {
-                if state.error_message.is_none() {
-                    state.error_message = Some(PROXY_STALE_MSG.to_string());
-                }
-            } else if state.error_message.as_deref() == Some(PROXY_STALE_MSG) {
-                state.error_message = None;
-            }
-        }
 
         // Synchronized update: terminals that support it present the frame
         // (including a full clear) atomically, so repaints never blink.
@@ -544,10 +404,10 @@ pub async fn run_app(
         })();
         let _ = crossterm::execute!(terminal.backend_mut(), EndSynchronizedUpdate);
         frame?;
+        state.log_frame();
 
         tokio::select! {
             _ = tick.tick() => {
-                resource_tick = resource_tick.wrapping_add(1);
                 // Repaint fully only after sleep/wake or a suspend (the case that
                 // corrupts the screen). A blind periodic clear made the TUI flicker.
                 // Wall clock on purpose: `Instant` stops while macOS sleeps.
@@ -556,148 +416,58 @@ pub async fn run_app(
                     state.needs_clear = true;
                 }
                 last_tick = now;
-                if resource_tick % 20 == 0 {
-                    let all_shared: Vec<SharedProcess> = state.projects
-                        .iter()
-                        .flat_map(|p| p.shared.iter().cloned())
-                        .collect();
-                    resource_monitor.update(&all_shared).await;
-                    sync_traffic_stats(&mut state, &route_table).await;
-                    // Re-sync proxy routes so auto-detected ports take effect
-                    sync_proxy_routes(&state, &route_table).await;
-                }
             }
 
             maybe_event = events.next() => {
                 if let Some(Ok(event)) = maybe_event {
-                    handle_event(&mut state, event, &route_table).await?;
+                    handle_event(&mut state, event).await?;
                 }
             }
+
+            message = daemon.recv() => match message {
+                Some(message) => state.apply_daemon_message(&message),
+                None => {
+                    let _ = crate::tui::restore();
+                    eprintln!("The rundev daemon stopped. Services it ran keep running only if it restarts.");
+                    std::process::exit(1);
+                }
+            },
 
             Some(msg) = ai_rx.recv() => {
                 state.run_message = Some(msg);
             }
         }
 
-        // Shell out to a service's working directory
         if let Some(req) = state.shell_out_request.take() {
             shell_out(terminal, &req).await?;
         }
 
         if state.should_quit {
-            // Show shutdown screen while stopping services
-            graceful_shutdown(terminal, &state).await;
-            // Force exit — proxy tasks run infinite accept loops that would
-            // prevent graceful tokio runtime shutdown, leaving the process alive.
+            let _ = crate::tui::restore();
             std::process::exit(0);
         }
     }
-
-    #[allow(unreachable_code)]
-    Ok(())
 }
 
 // ── Shell out ───────────────────────────────────────────────────────────────────
 
-async fn shell_out(
-    terminal: &mut crate::tui::Tui,
-    req: &ShellOutRequest,
-) -> Result<()> {
-    // Suspend TUI
+/// `[t]`: suspend the dashboard and run `rundev shell <project>/<service>`, which resolves the
+/// env in its own process (any Cloak prompt shows there). The TUI never holds an env value.
+async fn shell_out(terminal: &mut crate::tui::Tui, req: &ShellOutRequest) -> Result<()> {
     crate::tui::restore()?;
-
     eprintln!(
-        "\n  \x1b[36mshell for:\x1b[0m {}  \x1b[2m(type `exit` to return to run.dev)\x1b[0m",
+        "\n  \x1b[36mshell for:\x1b[0m {}  \x1b[2m(type `exit` to return to run.dev)\x1b[0m\n",
         req.service_name
     );
-
-    // Same env the service itself runs with (.env + YAML + Cloak), so commands
-    // typed here see the real secrets instead of on-disk placeholders. Resolved
-    // after the TUI is suspended: `cloak export` may prompt for Touch ID.
-    let service_env = match crate::core::process::resolve_service_env(&req.working_dir, &req.env) {
-        Ok(vars) => vars,
-        Err((vars, e)) => {
-            eprintln!("  \x1b[33mwarning:\x1b[0m Cloak secrets not loaded ({}); using .env as-is", e);
-            vars
-        }
-    };
-    eprintln!();
-
-    // Spawn interactive shell with a custom prompt so the user always
-    // knows they're inside a run.dev sub-shell.
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
-    let shell_name = std::path::Path::new(&shell)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("sh")
-        .to_string();
-
-    // Build a tiny rc file that sources the user's config then overrides the prompt
-    let tmp_rc = std::env::temp_dir().join(format!("rundev-shell-{}.rc", std::process::id()));
-    let mut shell_args: Vec<String> = Vec::new();
-    let mut extra_env: Vec<(String, String)> = Vec::new();
-
-    match shell_name.as_str() {
-        "zsh" => {
-            // For zsh: create a temp ZDOTDIR with a .zshrc that sources user's then sets PROMPT
-            let zdotdir = std::env::temp_dir().join(format!("rundev-zsh-{}", std::process::id()));
-            let _ = std::fs::create_dir_all(&zdotdir);
-            let zshrc = zdotdir.join(".zshrc");
-            let user_rc = dirs::home_dir()
-                .map(|h| h.join(".zshrc"))
-                .unwrap_or_default();
-            let rc_content = format!(
-                "[ -f \"{}\" ] && source \"{}\"\nPROMPT=$'\\e[48;5;31m\\e[97m run.dev:{} \\e[0m '\"$PROMPT\"\n",
-                user_rc.display(),
-                user_rc.display(),
-                req.service_name
-            );
-            let _ = std::fs::write(&zshrc, rc_content);
-            extra_env.push(("ZDOTDIR".to_string(), zdotdir.display().to_string()));
-        }
-        "bash" => {
-            // For bash: --rcfile with a custom rc
-            let user_rc = dirs::home_dir()
-                .map(|h| h.join(".bashrc"))
-                .unwrap_or_default();
-            let rc_content = format!(
-                "[ -f \"{}\" ] && source \"{}\"\nPS1=\"\\[\\e[48;5;31m\\e[97m\\] run.dev:{} \\[\\e[0m\\] $PS1\"\n",
-                user_rc.display(),
-                user_rc.display(),
-                req.service_name
-            );
-            let _ = std::fs::write(&tmp_rc, rc_content);
-            shell_args.push("--rcfile".to_string());
-            shell_args.push(tmp_rc.display().to_string());
-        }
-        _ => {
-            // Fallback: set PS1 env var (works for sh and most POSIX shells)
-            extra_env.push(("PS1".to_string(), format!(
-                "\x1b[48;5;31m\x1b[97m run.dev:{} \x1b[0m $ ",
-                req.service_name
-            )));
-        }
-    }
-
-    let mut cmd = tokio::process::Command::new(&shell);
-    cmd.current_dir(&req.working_dir)
-        .envs(&service_env)
-        .envs(extra_env.clone())
-        .args(&shell_args)
+    let exe = std::env::current_exe()?;
+    let _ = tokio::process::Command::new(exe)
+        .args(["shell", &req.service_name])
         .stdin(std::process::Stdio::inherit())
         .stdout(std::process::Stdio::inherit())
-        .stderr(std::process::Stdio::inherit());
+        .stderr(std::process::Stdio::inherit())
+        .status()
+        .await;
 
-    let _ = cmd.status().await;
-
-    // Clean up temp files
-    let _ = std::fs::remove_file(&tmp_rc);
-    if shell_name == "zsh" {
-        let zdotdir = std::env::temp_dir().join(format!("rundev-zsh-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&zdotdir);
-    }
-
-    // Resume TUI
     crossterm::terminal::enable_raw_mode()?;
     crossterm::execute!(
         std::io::stdout(),
@@ -705,272 +475,32 @@ async fn shell_out(
         crossterm::event::EnableMouseCapture
     )?;
     terminal.clear()?;
-
     Ok(())
-}
-
-// ── Sync ───────────────────────────────────────────────────────────────────────
-
-async fn sync_process_states(state: &mut AppState) {
-    let selected_proj = state.selected_project;
-    let selected_svc = state.selected_service;
-
-    let mut respawn_list: Vec<SharedProcess> = Vec::new();
-
-    for (pi, pv) in state.projects.iter_mut().enumerate() {
-        for (si, shared) in pv.shared.iter().enumerate() {
-            let mut p = shared.lock().await;
-            if let Some(proc) = pv.processes.get_mut(si) {
-                proc.status = p.status.clone();
-                proc.pid = p.pid;
-                proc.port = p.port;
-                proc.cpu_percent = p.cpu_percent;
-                proc.memory_bytes = p.memory_bytes;
-                proc.crash_count = p.crash_count;
-                // Only clone log buffers when needed and when they've changed
-                let is_selected = pi == selected_proj && selected_svc == Some(si);
-                if is_selected {
-                    // Only re-clone if line count changed (new output arrived)
-                    if proc.combined_log.len() != p.combined_log.len() {
-                        proc.last_stderr = p.last_stderr.clone();
-                        proc.stdout_log = p.stdout_log.clone();
-                        proc.combined_log = p.combined_log.clone();
-                    }
-                }
-                // Check for EADDRINUSE auto-recovery respawn flag
-                if p.needs_respawn {
-                    p.needs_respawn = false;
-                    respawn_list.push(shared.clone());
-                }
-            }
-        }
-    }
-
-    // Respawn services that recovered from EADDRINUSE
-    for shared in respawn_list {
-        tokio::spawn(async move {
-            let _ = spawn_process(shared).await;
-        });
-    }
-}
-
-
-async fn graceful_shutdown(terminal: &mut ratatui::Terminal<ratatui::backend::CrosstermBackend<std::io::Stdout>>, state: &AppState) {
-    use ratatui::style::{Color, Style, Modifier};
-    use ratatui::text::{Line, Span};
-    use ratatui::widgets::{Block, Paragraph, Padding};
-
-    // Collect service names and their shared handles
-    let mut services: Vec<(String, SharedProcess)> = Vec::new();
-    for pv in &state.projects {
-        for (i, proc) in pv.processes.iter().enumerate() {
-            if proc.pid.is_some() {
-                if let Some(shared) = pv.shared.get(i) {
-                    services.push((proc.id.clone(), shared.clone()));
-                }
-            }
-        }
-    }
-
-    let total = services.len();
-
-    for (idx, (_name, shared)) in services.iter().enumerate() {
-        // Render shutdown progress
-        let _ = terminal.draw(|f| {
-            let area = f.area();
-
-            let banner_style = Style::default().fg(Color::White).bg(Color::Red).add_modifier(Modifier::BOLD);
-            let dim_style = Style::default().fg(Color::DarkGray);
-            let done_style = Style::default().fg(Color::Green);
-            let active_style = Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD);
-
-            let mut lines: Vec<Line> = Vec::new();
-            lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("  run.dev is shutting down  ", banner_style)));
-            lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled(
-                format!("  Stopping services ({}/{})...", idx + 1, total),
-                dim_style,
-            )));
-            lines.push(Line::from(""));
-
-            // Show each service with a status indicator
-            for (j, (svc_name, _)) in services.iter().enumerate() {
-                let short = svc_name.split('/').last().unwrap_or(svc_name);
-                let line = if j < idx {
-                    Line::from(Span::styled(format!("  [x] {}", short), done_style))
-                } else if j == idx {
-                    Line::from(Span::styled(format!("  [-] {} stopping...", short), active_style))
-                } else {
-                    Line::from(Span::styled(format!("  [ ] {}", short), dim_style))
-                };
-                lines.push(line);
-            }
-
-            let paragraph = Paragraph::new(lines)
-                .block(Block::default().padding(Padding::new(2, 2, 1, 1)));
-            f.render_widget(paragraph, area);
-        });
-
-        let _ = stop_process(shared.clone()).await;
-    }
-
-    // Final frame: all done
-    let _ = terminal.draw(|f| {
-        let area = f.area();
-        let banner_style = Style::default().fg(Color::White).bg(Color::Red).add_modifier(Modifier::BOLD);
-        let done_style = Style::default().fg(Color::Green);
-
-        let mut lines: Vec<Line> = Vec::new();
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled("  run.dev is shutting down  ", banner_style)));
-        lines.push(Line::from(""));
-
-        for (svc_name, _) in &services {
-            let short = svc_name.split('/').last().unwrap_or(svc_name);
-            lines.push(Line::from(Span::styled(format!("  [x] {}", short), done_style)));
-        }
-
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled("  Cleaning up DNS...", Style::default().fg(Color::DarkGray))));
-
-        let paragraph = Paragraph::new(lines)
-            .block(Block::default().padding(Padding::new(2, 2, 1, 1)));
-        f.render_widget(paragraph, area);
-    });
-
-    // Clean up hosts and DNS
-    let _ = cleanup_hosts();
-
-    // Brief pause so the user sees the final state
-    tokio::time::sleep(Duration::from_millis(300)).await;
-
-    // Restore terminal
-    let _ = crate::tui::restore();
-}
-
-/// Wrap a command with `nvm use <version>` if a node_version is specified.
-/// The resulting command runs through bash so nvm is available.
-fn wrap_command_with_nvm(command: &str, node_version: &Option<String>) -> String {
-    match node_version {
-        Some(version) if !version.is_empty() => {
-            // Source nvm and switch to the requested version before running the command.
-            // NVM_DIR is typically ~/.nvm; fall back to the standard location.
-            format!(
-                "bash -c 'export NVM_DIR=\"${{NVM_DIR:-$HOME/.nvm}}\"; [ -s \"$NVM_DIR/nvm.sh\" ] && . \"$NVM_DIR/nvm.sh\"; nvm use {} && {}'",
-                version,
-                command.replace('\'', "'\\''"),
-            )
-        }
-        _ => command.to_string(),
-    }
-}
-
-pub fn update_hosts_for_state(state: &mut AppState) {
-    // Build per-project entries for domains of currently-proxied services only.
-    let mut entries: Vec<(String, Vec<String>)> = Vec::new();
-    for pv in &state.projects {
-        let mut proxied_domains: Vec<String> = Vec::new();
-        for proc in &pv.processes {
-            if !proc.proxied { continue; }
-            let svc_name = proc.id.split('/').last().unwrap_or(&proc.id);
-            let domain = if let Some(svc) = pv.config.services.get(svc_name) {
-                crate::core::config::resolve_domain(&svc.subdomain, &pv.config.domain)
-            } else if svc_name.contains('.') {
-                svc_name.to_string()
-            } else {
-                pv.config.domain.clone()
-            };
-            if !proxied_domains.contains(&domain) {
-                proxied_domains.push(domain);
-            }
-        }
-        if !proxied_domains.is_empty() {
-            entries.push((pv.config.domain.clone(), proxied_domains));
-        }
-    }
-
-    if entries.is_empty() {
-        let _ = cleanup_hosts();
-        return;
-    }
-
-    if let Err(e) = update_hosts(&entries) {
-        state.error_message = Some(format!(
-            "/etc/hosts update failed: {}  Run `rundev setup` to fix.", e
-        ));
-    }
-}
-
-async fn sync_proxy_routes(state: &AppState, route_table: &RouteTable) {
-    let mut routes = vec![];
-    for pv in &state.projects {
-        for (svc_name, svc) in &pv.config.services {
-            let domain = if svc.subdomain.is_empty() && svc_name.contains('.') {
-                svc_name.clone()
-            } else {
-                crate::core::config::resolve_domain(&svc.subdomain, &pv.config.domain)
-            };
-            // Only route traffic to services that are actually running
-            let id = format!("{}/{}", pv.config.name, svc_name);
-            let proc = pv.processes.iter().find(|p| p.id == id);
-            let is_active = proc.map(|p| matches!(p.status,
-                crate::core::process::ProcessStatus::Running |
-                crate::core::process::ProcessStatus::Starting |
-                crate::core::process::ProcessStatus::Restarting
-            )).unwrap_or(false);
-            if !is_active { continue; }
-            let target_port = proc
-                .map(|p| p.port)
-                .filter(|&p| p > 0)
-                .unwrap_or(svc.port);
-            if target_port > 0 {
-                routes.push(ProxyRoute::new(domain, target_port));
-            }
-        }
-    }
-    update_routes(route_table, routes).await;
-}
-
-/// Copy byte counters from the proxy route table into each process for display.
-async fn sync_traffic_stats(state: &mut AppState, route_table: &RouteTable) {
-    let table = route_table.read().unwrap();
-    for pv in &mut state.projects {
-        for proc in &mut pv.processes {
-            let svc_name = proc.id.split('/').last().unwrap_or(&proc.id);
-            let svc_config = pv.config.services.get(svc_name);
-            if let Some(svc) = svc_config {
-                let domain = if svc.subdomain.is_empty() && svc_name.contains('.') {
-                    svc_name.to_string()
-                } else {
-                    crate::core::config::resolve_domain(&svc.subdomain, &pv.config.domain)
-                };
-                if let Some(route) = table.iter().find(|r| r.domain == domain) {
-                    proc.net_in = route.bytes_in.load(std::sync::atomic::Ordering::Relaxed);
-                    proc.net_out = route.bytes_out.load(std::sync::atomic::Ordering::Relaxed);
-                }
-            }
-        }
-    }
 }
 
 // ── Event routing ──────────────────────────────────────────────────────────────
 
-async fn handle_event(
-    state: &mut AppState,
-    event: Event,
-    _route_table: &RouteTable,
-) -> Result<()> {
+async fn route_key(state: &mut AppState, key: KeyEvent) -> Result<()> {
+    if state.wizard.is_active() {
+        handle_wizard_key(state, key).await
+    } else if state.command_focused {
+        handle_command_key(state, key).await
+    } else {
+        handle_key(state, key).await
+    }
+}
+
+async fn handle_event(state: &mut AppState, event: Event) -> Result<()> {
     match event {
-        Event::Key(key) => {
-            if state.wizard.is_active() {
-                handle_wizard_key(state, key).await?;
-            } else if state.command_focused {
-                handle_command_key(state, key).await?;
-            } else {
-                handle_key(state, key).await?;
-            }
+        // An Esc byte followed at once by a character arrives as Alt+character. No key here
+        // uses Alt, so it is what was typed: Esc, then the character.
+        Event::Key(key) if key.modifiers.contains(KeyModifiers::ALT) && matches!(key.code, KeyCode::Char(_)) => {
+            let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+            let plain = KeyEvent::new(key.code, key.modifiers - KeyModifiers::ALT);
+            route_key(state, esc).await?;
+            route_key(state, plain).await?;
         }
+        Event::Key(key) => route_key(state, key).await?,
         Event::Mouse(mouse) => {
             // Catch any panic from mouse handling (e.g. index out of bounds
             // from rapid clicks/drags) so it doesn't crash the whole app.
@@ -1034,33 +564,13 @@ async fn handle_wizard_key(state: &mut AppState, key: KeyEvent) -> Result<()> {
                     name: name.clone(),
                     domain: domain.clone(),
                     services: HashMap::new(),
+                    deploy: None,
                     config_path: crate::core::config::projects_dir()
                         .join(format!("{}.yaml", name)),
                 };
-                if let Err(e) = save_project(&config) {
-                    state.run_message = Some(format!("error saving project: {}", e));
-                    state.wizard = WizardState::Inactive;
-                    return Ok(());
-                }
-
-                // Add to state
-                let saved = load_state();
-                state.add_project_view(config, &saved.pids);
-                state.selected_project = state.projects.len().saturating_sub(1);
-                state.selected_service = None;
-
-                // Kick off cert generation async in background
-                let domain_clone = domain.clone();
-                let tx = state.ai_tx.clone();
-                tokio::spawn(async move {
-                    let msg = match ensure_ssl(&domain_clone) {
-                        Ok(_) => format!("🔐 certs ready for {}", domain_clone),
-                        Err(e) => format!("⚠️  cert generation failed for {}: {}", domain_clone, e),
-                    };
-                    if let Some(tx) = tx {
-                        let _ = tx.send(msg).await;
-                    }
-                });
+                // The daemon writes the file; its `project` event adds it to the dashboard.
+                // Certificates are made when a service of the project first starts.
+                state.save_config(None, &config);
                 state.wizard = WizardState::Inactive;
                 state.run_message = Some(format!("created {} — press [a] to add a service", name));
             }
@@ -1369,32 +879,33 @@ async fn handle_wizard_key(state: &mut AppState, key: KeyEvent) -> Result<()> {
             state.selected_project = project_idx;
             state.selected_service = Some(service_idx);
             match key.code {
-                KeyCode::Char('s') => start_selected(state).await,
-                KeyCode::Char('p') => pause_selected(state).await,
-                KeyCode::Char('r') => restart_selected(state).await,
-                KeyCode::Char('x') => stop_selected(state).await,
+                KeyCode::Char('s') => selection_action(state, "start", "start_project"),
+                KeyCode::Char('r') => selection_action(state, "restart", "start_project"),
+                KeyCode::Char('x') => selection_action(state, "stop", "stop_project"),
                 KeyCode::Char('e') => open_rename_wizard(state),
                 KeyCode::Char('d') => open_delete_confirm(state),
                 KeyCode::Char('l') => { state.log_panel_open = true; state.log_scroll = 0; }
-                KeyCode::Char('t') => {
-                    if let Some(proc) = state.selected_service_proc() {
-                        state.shell_out_request = Some(ShellOutRequest {
-                            working_dir: proc.working_dir.clone(),
-                            env: proc.env.clone(),
-                            service_name: proc.id.clone(),
-                        });
-                    }
-                }
+                KeyCode::Char('t') => open_shell(state),
                 _ => {} // Esc or anything else just closes
             }
         }
 
-        WizardState::ConfirmDelete { project_idx, service_name, .. } => match key.code {
+        WizardState::QuitPrompt => match key.code {
+            KeyCode::Char('l') => state.should_quit = true,
+            KeyCode::Char('s') => {
+                state.wizard = WizardState::Inactive;
+                quit_stopping_everything(state);
+            }
+            KeyCode::Esc => state.wizard = WizardState::Inactive,
+            _ => {}
+        },
+
+        WizardState::ConfirmDelete { project, service_name, .. } => match key.code {
             KeyCode::Char('y') | KeyCode::Char('Y') => {
                 if let Some(svc) = service_name {
-                    complete_delete_service(state, project_idx, svc).await;
+                    complete_delete_service(state, &project, svc).await;
                 } else {
-                    complete_delete_project(state, project_idx).await;
+                    complete_delete_project(state, &project).await;
                 }
             }
             _ => { state.wizard = WizardState::Inactive; }
@@ -1405,6 +916,7 @@ async fn handle_wizard_key(state: &mut AppState, key: KeyEvent) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn complete_add_service(
     state: &mut AppState,
     project_name: String,
@@ -1415,189 +927,77 @@ async fn complete_add_service(
     subdomain: String,
     _project_domain: String,
 ) {
-    // Find and update the project config
-    let proj_idx = state
-        .projects
-        .iter()
-        .position(|p| p.config.name == project_name);
-
-    let proj_idx = match proj_idx {
-        Some(i) => i,
-        None => {
-            state.run_message = Some(format!("project '{}' not found", project_name));
-            state.wizard = WizardState::Inactive;
-            return;
-        }
+    let Some(proj_idx) = state.projects.iter().position(|p| p.config.name == project_name) else {
+        state.run_message = Some(format!("project '{}' not found", project_name));
+        state.wizard = WizardState::Inactive;
+        return;
     };
-
     let svc_config = ServiceConfig {
-        path: path.clone(),
-        command: command.clone(),
+        path,
+        command,
         port,
-        subdomain: subdomain.clone(),
+        subdomain,
         env: HashMap::new(),
         node_version: None,
     };
-
-    // Update in-memory config
-    state.projects[proj_idx]
-        .config
-        .services
-        .insert(svc_name.clone(), svc_config.clone());
-
-    // Persist
-    let config = state.projects[proj_idx].config.clone();
-    if let Err(e) = save_project(&config) {
-        state.run_message = Some(format!("error saving config: {}", e));
-    }
-
-    // Create process and start it
-    let id = format!("{}/{}", project_name, svc_name);
-    let proc = ManagedProcess::new(
-        id,
-        command,
-        PathBuf::from(&path),
-        port,
-        HashMap::new(),
-    );
-
-    let shared = Arc::new(Mutex::new(proc.clone()));
-    let shared_clone = shared.clone();
-
-    state.projects[proj_idx].processes.push(proc);
-    // Mark as proxied since we're starting it immediately
-    if let Some(p) = state.projects[proj_idx].processes.last_mut() {
-        p.proxied = true;
-    }
-    state.projects[proj_idx].shared.push(shared);
-
-    // Update /etc/hosts to include this new domain
-    update_hosts_for_state(state);
-
-    // Start the service
-    tokio::spawn(async move {
-        let _ = spawn_process(shared_clone).await;
-    });
-
-    state.selected_service = Some(state.projects[proj_idx].processes.len() - 1);
+    let mut config = state.projects[proj_idx].config.clone();
+    config.services.insert(svc_name.clone(), svc_config);
+    // The daemon writes the file, then starts the service; both requests go out in order.
+    state.save_config(Some(&project_name), &config);
+    state.send_action("start", json!({"project": project_name, "service": svc_name}), Value::Null);
     state.wizard = WizardState::Inactive;
-    state.run_message = Some(format!(
-        "added {} — starting on :{}", svc_name, port
-    ));
+    state.run_message = Some(format!("added {} - starting on :{}", svc_name, port));
 }
 
 fn complete_rename_project(state: &mut AppState, proj_idx: usize, new_name: String) {
-    if proj_idx >= state.projects.len() {
-        state.wizard = WizardState::Inactive;
-        return;
-    }
-
-    let old_name = state.projects[proj_idx].config.name.clone();
+    state.wizard = WizardState::Inactive;
+    let Some(view) = state.projects.get(proj_idx) else { return };
+    let old_name = view.config.name.clone();
     if new_name == old_name {
-        state.wizard = WizardState::Inactive;
         return;
     }
-
-    // Check for name collision
     if state.projects.iter().any(|p| p.config.name == new_name) {
         state.run_message = Some(format!("project '{}' already exists", new_name));
-        state.wizard = WizardState::Inactive;
         return;
     }
-
-    // Delete old config file, update name, save under new filename
-    let old_path = state.projects[proj_idx].config.config_path.clone();
-    state.projects[proj_idx].config.name = new_name.clone();
-    let new_path = crate::core::config::projects_dir().join(format!("{}.yaml", new_name));
-    state.projects[proj_idx].config.config_path = new_path.clone();
-
-    if let Err(e) = save_project(&state.projects[proj_idx].config) {
-        state.run_message = Some(format!("error saving: {}", e));
-        state.wizard = WizardState::Inactive;
-        return;
-    }
-    let _ = std::fs::remove_file(&old_path);
-
-    // Update process IDs so they reflect the new project name
-    for proc in &mut state.projects[proj_idx].processes {
-        let svc_part = proc.id.split('/').last().unwrap_or("").to_string();
-        proc.id = format!("{}/{}", new_name, svc_part);
-    }
-
-    state.wizard = WizardState::Inactive;
+    let mut config = view.config.clone();
+    config.name = new_name.clone();
+    state.save_config(Some(&old_name), &config);
     state.run_message = Some(format!("renamed to '{}'", new_name));
 }
 
-fn complete_rename_service(
-    state: &mut AppState,
-    proj_idx: usize,
-    old_name: String,
-    new_name: String,
-) {
-    if proj_idx >= state.projects.len() {
-        state.wizard = WizardState::Inactive;
-        return;
-    }
-
+fn complete_rename_service(state: &mut AppState, proj_idx: usize, old_name: String, new_name: String) {
+    state.wizard = WizardState::Inactive;
+    let Some(view) = state.projects.get(proj_idx) else { return };
     if new_name == old_name {
-        state.wizard = WizardState::Inactive;
         return;
     }
-
-    // Check for collision within same project
-    if state.projects[proj_idx].config.services.contains_key(&new_name) {
+    if view.config.services.contains_key(&new_name) {
         state.run_message = Some(format!("service '{}' already exists", new_name));
-        state.wizard = WizardState::Inactive;
         return;
     }
-
-    // Rename in config: remove old key, insert with new key
-    if let Some(svc_config) = state.projects[proj_idx].config.services.remove(&old_name) {
-        state.projects[proj_idx].config.services.insert(new_name.clone(), svc_config);
-    } else {
+    let mut config = view.config.clone();
+    let Some(svc_config) = config.services.remove(&old_name) else {
         state.run_message = Some(format!("service '{}' not found", old_name));
-        state.wizard = WizardState::Inactive;
         return;
-    }
-
-    // Update matching process ID
-    let project_name = state.projects[proj_idx].config.name.clone();
-    for proc in &mut state.projects[proj_idx].processes {
-        if proc.id == format!("{}/{}", project_name, old_name) {
-            proc.id = format!("{}/{}", project_name, new_name);
-        }
-    }
-
-    // Persist
-    if let Err(e) = save_project(&state.projects[proj_idx].config) {
-        state.run_message = Some(format!("error saving: {}", e));
-    }
-
-    state.wizard = WizardState::Inactive;
+    };
+    config.services.insert(new_name.clone(), svc_config);
+    let project = config.name.clone();
+    state.save_config(Some(&project), &config);
     state.run_message = Some(format!("renamed to '{}'", new_name));
 }
 
-fn complete_edit_service_field(
-    state: &mut AppState,
-    proj_idx: usize,
-    svc_name: &str,
-    field: &EditField,
-    value: &str,
-) {
-    if proj_idx >= state.projects.len() {
+fn complete_edit_service_field(state: &mut AppState, proj_idx: usize, svc_name: &str, field: &EditField, value: &str) {
+    let Some(view) = state.projects.get(proj_idx) else {
         state.wizard = WizardState::Inactive;
         return;
-    }
-
-    let svc = match state.projects[proj_idx].config.services.get_mut(svc_name) {
-        Some(s) => s,
-        None => {
-            state.run_message = Some(format!("service '{}' not found", svc_name));
-            state.wizard = WizardState::Inactive;
-            return;
-        }
     };
-
+    let mut config = view.config.clone();
+    let Some(svc) = config.services.get_mut(svc_name) else {
+        state.run_message = Some(format!("service '{}' not found", svc_name));
+        state.wizard = WizardState::Inactive;
+        return;
+    };
     let field_label = match field {
         EditField::Command => { svc.command = value.to_string(); "command" }
         EditField::Path => { svc.path = value.to_string(); "path" }
@@ -1608,12 +1008,9 @@ fn complete_edit_service_field(
         }
         EditField::Name => { state.wizard = WizardState::Inactive; return; } // handled separately
     };
-
-    if let Err(e) = save_project(&state.projects[proj_idx].config) {
-        state.run_message = Some(format!("error saving: {}", e));
-    } else {
-        state.run_message = Some(format!("{} updated — restart service to apply", field_label));
-    }
+    let project = config.name.clone();
+    state.save_config(Some(&project), &config);
+    state.run_message = Some(format!("{} updated - restart service to apply", field_label));
 
     // Return to edit menu
     let svc_idx = state.projects.get(proj_idx)
@@ -1633,7 +1030,7 @@ fn open_delete_confirm(state: &mut AppState) {
             let svc_name = proc.id.split('/').last().unwrap_or("").to_string();
             let display = format!("service '{}'", svc_name);
             state.wizard = WizardState::ConfirmDelete {
-                project_idx: proj_idx,
+                project: state.projects[proj_idx].config.name.clone(),
                 service_name: Some(svc_name),
                 display_name: display,
             };
@@ -1647,77 +1044,34 @@ fn open_delete_confirm(state: &mut AppState) {
             format!("project '{}' and its {} service{}", name, svc_count, if svc_count == 1 { "" } else { "s" })
         };
         state.wizard = WizardState::ConfirmDelete {
-            project_idx: proj_idx,
+            project: name,
             service_name: None,
             display_name: display,
         };
     }
 }
 
-async fn complete_delete_project(state: &mut AppState, proj_idx: usize) {
-    if proj_idx >= state.projects.len() {
-        state.wizard = WizardState::Inactive;
+async fn complete_delete_project(state: &mut AppState, name: &str) {
+    state.wizard = WizardState::Inactive;
+    if !state.projects.iter().any(|p| p.config.name == name) {
+        state.error_message = Some(format!("project '{name}' is gone already"));
         return;
     }
-
-    // Stop all running services first
-    for shared in state.projects[proj_idx].shared.clone() {
-        let _ = stop_process(shared).await;
-    }
-
-    // Remove config file
-    let path = state.projects[proj_idx].config.config_path.clone();
-    let name = state.projects[proj_idx].config.name.clone();
-    let _ = std::fs::remove_file(&path);
-
-    // Remove from state
-    state.projects.remove(proj_idx);
-    state.selected_project = state.selected_project.min(state.projects.len().saturating_sub(1));
+    // The daemon stops the services and removes the file; `project_removed` updates the list.
+    state.send_action("remove_project", json!({"project": name}), Value::Null);
     state.selected_service = None;
-
-    // Update hosts
-    update_hosts_for_state(state);
-
-    state.wizard = WizardState::Inactive;
     state.run_message = Some(format!("deleted project '{}'", name));
 }
 
-async fn complete_delete_service(state: &mut AppState, proj_idx: usize, svc_name: String) {
-    if proj_idx >= state.projects.len() {
-        state.wizard = WizardState::Inactive;
-        return;
-    }
-
-    let project_name = state.projects[proj_idx].config.name.clone();
-    let id = format!("{}/{}", project_name, svc_name);
-
-    // Stop the service if running — find index via processes (not behind a lock)
-    // then use the corresponding shared handle.
-    if let Some(idx) = state.projects[proj_idx].processes.iter().position(|p| p.id == id) {
-        let shared = state.projects[proj_idx].shared[idx].clone();
-        let _ = stop_process(shared).await;
-    }
-
-    // Remove from config, processes, and shared handles.
-    // Find the index via `processes` (which is not behind a lock), then remove
-    // at the same index from `shared` to keep the two vectors in sync.
-    state.projects[proj_idx].config.services.remove(&svc_name);
-    if let Some(idx) = state.projects[proj_idx].processes.iter().position(|p| p.id == id) {
-        state.projects[proj_idx].processes.remove(idx);
-        state.projects[proj_idx].shared.remove(idx);
-    }
-
-    // Persist updated config
-    if let Err(e) = save_project(&state.projects[proj_idx].config) {
-        state.run_message = Some(format!("error saving: {}", e));
-        state.wizard = WizardState::Inactive;
-        return;
-    }
-
-    state.selected_service = None;
-    update_hosts_for_state(state);
-
+async fn complete_delete_service(state: &mut AppState, project_name: &str, svc_name: String) {
     state.wizard = WizardState::Inactive;
+    let Some(view) = state.projects.iter().find(|p| p.config.name == project_name) else { return };
+    let mut config = view.config.clone();
+    let project = config.name.clone();
+    config.services.remove(&svc_name);
+    state.send_action("stop", json!({"project": project, "service": svc_name}), Value::Null);
+    state.save_config(Some(&project), &config);
+    state.selected_service = None;
     state.run_message = Some(format!("deleted service '{}'", svc_name));
 }
 
@@ -1725,7 +1079,8 @@ async fn complete_delete_service(state: &mut AppState, proj_idx: usize, svc_name
 
 async fn handle_key(state: &mut AppState, key: KeyEvent) -> Result<()> {
     match key.code {
-        KeyCode::Char('q') | KeyCode::Char('Q') => { state.should_quit = true; state.quit_stop_all = true; }
+        KeyCode::Char('q') => state.wizard = WizardState::QuitPrompt,
+        KeyCode::Char('Q') => quit_stopping_everything(state),
         KeyCode::Char('j') | KeyCode::Down => {
             if state.log_panel_open { state.log_scroll = state.log_scroll.saturating_sub(3); }
             else { navigate_down(state); }
@@ -1744,10 +1099,9 @@ async fn handle_key(state: &mut AppState, key: KeyEvent) -> Result<()> {
                 toggle_expand(state);
             }
         }
-        KeyCode::Char('s') => start_selected(state).await,
-        KeyCode::Char('p') => pause_selected(state).await,
-        KeyCode::Char('x') => stop_selected(state).await,
-        KeyCode::Char('r') => restart_selected(state).await,
+        KeyCode::Char('s') => selection_action(state, "start", "start_project"),
+        KeyCode::Char('x') => selection_action(state, "stop", "stop_project"),
+        KeyCode::Char('r') => selection_action(state, "restart", "start_project"),
         KeyCode::Char('l') => {
             state.log_panel_open = !state.log_panel_open;
             state.log_scroll = 0;
@@ -1760,16 +1114,13 @@ async fn handle_key(state: &mut AppState, key: KeyEvent) -> Result<()> {
         {
             copy_all_logs(state);
         }
-        KeyCode::Char('t') => {
-            if let Some(proc) = state.selected_service_proc() {
-                state.shell_out_request = Some(ShellOutRequest {
-                    working_dir: proc.working_dir.clone(),
-                    env: proc.env.clone(),
-                    service_name: proc.id.clone(),
-                });
+        KeyCode::Char('t') => open_shell(state),
+        KeyCode::Char('f') => {
+            if let Some(target) = state.selection_target().filter(|t| t["service"].is_string()) {
+                state.send_action("fix", target, Value::Null);
+                state.run_message = Some("fixing...".to_string());
             }
         }
-        KeyCode::Char('f') => fix_selected(state).await,
         KeyCode::Char('/') => { state.command_focused = true; state.command_input.clear(); }
         KeyCode::Tab => { state.log_panel_open = !state.log_panel_open; state.log_selection = None; }
         KeyCode::Esc => {
@@ -1787,10 +1138,35 @@ async fn handle_key(state: &mut AppState, key: KeyEvent) -> Result<()> {
         KeyCode::Char('a') => open_add_wizard(state),
         KeyCode::Char('n') => open_new_project_wizard(state),
         KeyCode::Char('e') => open_rename_wizard(state),
-        KeyCode::Char('d') => open_delete_confirm(state),
+        KeyCode::Char('d') => state.deploy_key(),
+        KeyCode::Delete | KeyCode::Backspace => open_delete_confirm(state),
         _ => {}
     }
     Ok(())
+}
+
+/// `service_action` for a selected service, `project_action` for a selected project.
+fn selection_action(state: &mut AppState, service_action: &str, project_action: &str) {
+    let Some(target) = state.selection_target() else { return };
+    let action = if target["service"].is_string() { service_action } else { project_action };
+    state.send_action(action, target, Value::Null);
+}
+
+fn open_shell(state: &mut AppState) {
+    if let Some(proc) = state.selected_service_proc() {
+        state.shell_out_request = Some(ShellOutRequest { service_name: proc.id.clone() });
+    }
+}
+
+/// `Q`, or `s` in the quit prompt: the daemon stops everything, then the dashboard exits.
+fn quit_stopping_everything(state: &mut AppState) {
+    match state.send_action("stop_all", json!({}), Value::Null) {
+        Some(req) => {
+            state.quit_after_req = Some(req);
+            state.run_message = Some("stopping everything...".to_string());
+        }
+        None => state.should_quit = true,
+    }
 }
 
 fn open_rename_wizard(state: &mut AppState) {
@@ -1835,16 +1211,11 @@ async fn handle_command_key(state: &mut AppState, key: KeyEvent) -> Result<()> {
             if !query.is_empty() {
                 if state.no_ai {
                     state.run_message = Some("AI disabled (--no-ai)".to_string());
-                } else {
+                } else if let Some(target) = state.selection_target() {
+                    // The daemon has the logs and asks Claude; the answer comes back as the
+                    // action's result.
+                    state.send_action("diagnose", target, json!({"question": query}));
                     state.run_message = Some("thinking...".to_string());
-                    let context = build_context(state);
-                    if let Some(tx) = state.ai_tx.clone() {
-                        tokio::spawn(async move {
-                            let result = answer_question(&query, &context).await
-                                .unwrap_or_else(|| "couldn't reach Claude proxy".to_string());
-                            let _ = tx.send(result).await;
-                        });
-                    }
                 }
             }
         }
@@ -2073,274 +1444,6 @@ fn toggle_expand(state: &mut AppState) {
         pv.expanded = !pv.expanded;
         if !pv.expanded { state.selected_service = None; }
     }
-}
-
-// ── Service actions ────────────────────────────────────────────────────────────
-
-async fn start_selected(state: &mut AppState) {
-    let proj_idx = state.selected_project;
-
-    if let Some(svc_idx) = state.selected_service {
-        // Mark proxied and update hosts immediately — don't wait for SSL
-        if let Some(proc) = state.projects.get_mut(proj_idx)
-            .and_then(|pv| pv.processes.get_mut(svc_idx))
-        {
-            proc.proxied = true;
-        }
-        update_hosts_for_state(state);
-
-        // Generate SSL cert for the service's actual domain (not just the project domain)
-        if let Some(domain) = state.projects.get(proj_idx).and_then(|pv| {
-            let proc = pv.processes.get(svc_idx)?;
-            let svc_name = proc.id.split('/').last().unwrap_or(&proc.id);
-            if let Some(svc) = pv.config.services.get(svc_name) {
-                Some(crate::core::config::resolve_domain(&svc.subdomain, &pv.config.domain))
-            } else if svc_name.contains('.') {
-                Some(svc_name.to_string())
-            } else {
-                Some(pv.config.domain.clone())
-            }
-        }) {
-            let tx = state.ai_tx.clone();
-            tokio::task::spawn_blocking(move || {
-                if let Err(e) = ensure_ssl(&domain) {
-                    if let Some(tx) = tx {
-                        let _ = tx.blocking_send(format!("⚠️  cert failed for {}: {}", domain, e));
-                    }
-                }
-            });
-        }
-
-        // Spawn the process
-        if let Some(shared) = state.selected_service_shared() {
-            tokio::spawn(async move { let _ = spawn_process(shared).await; });
-        }
-    } else {
-        // Start all services in the project — generate certs for ALL service domains
-        let n = state.projects.get(proj_idx).map(|pv| pv.processes.len()).unwrap_or(0);
-        let domains: Vec<String> = state.projects.get(proj_idx)
-            .map(|pv| pv.config.all_domains())
-            .unwrap_or_default();
-        for i in 0..n {
-            if let Some(proc) = state.projects.get_mut(proj_idx)
-                .and_then(|pv| pv.processes.get_mut(i))
-            {
-                proc.proxied = true;
-            }
-        }
-        update_hosts_for_state(state);
-        for domain in domains {
-            if !domain.is_empty() {
-                let tx = state.ai_tx.clone();
-                tokio::task::spawn_blocking(move || {
-                    if let Err(e) = ensure_ssl(&domain) {
-                        if let Some(tx) = tx {
-                            let _ = tx.blocking_send(format!("⚠️  cert failed for {}: {}", domain, e));
-                        }
-                    }
-                });
-            }
-        }
-        if let Some(pv) = state.projects.get(proj_idx) {
-            for s in pv.shared.clone() {
-                tokio::spawn(async move { let _ = spawn_process(s).await; });
-            }
-        }
-    }
-}
-
-/// Remove this service's domain from /etc/hosts so traffic goes to prod,
-/// but leave the process running. Re-adding with [s] restores local routing.
-async fn pause_selected(state: &mut AppState) {
-    let proj_idx = state.selected_project;
-    if let Some(svc_idx) = state.selected_service {
-        if let Some(proc) = state.projects.get_mut(proj_idx)
-            .and_then(|pv| pv.processes.get_mut(svc_idx))
-        {
-            proc.proxied = false;
-        }
-        update_hosts_for_state(state);
-    } else {
-        let n = state.projects.get(proj_idx).map(|pv| pv.processes.len()).unwrap_or(0);
-        for i in 0..n {
-            if let Some(proc) = state.projects.get_mut(proj_idx)
-                .and_then(|pv| pv.processes.get_mut(i))
-            {
-                proc.proxied = false;
-            }
-        }
-        update_hosts_for_state(state);
-    }
-}
-
-async fn stop_selected(state: &mut AppState) {
-    let proj_idx = state.selected_project;
-    if let Some(svc_idx) = state.selected_service {
-        // Remove from /etc/hosts first
-        if let Some(proc) = state.projects.get_mut(proj_idx)
-            .and_then(|pv| pv.processes.get_mut(svc_idx))
-        {
-            proc.proxied = false;
-        }
-        update_hosts_for_state(state);
-        // Then stop the process
-        if let Some(shared) = state.selected_service_shared() {
-            let _ = stop_process(shared).await;
-        }
-    } else {
-        let n = state.projects.get(proj_idx).map(|pv| pv.processes.len()).unwrap_or(0);
-        let shared_list = state.projects.get(proj_idx)
-            .map(|pv| pv.shared.clone())
-            .unwrap_or_default();
-        for i in 0..n {
-            if let Some(proc) = state.projects.get_mut(proj_idx)
-                .and_then(|pv| pv.processes.get_mut(i))
-            {
-                proc.proxied = false;
-            }
-        }
-        update_hosts_for_state(state);
-        for s in shared_list { let _ = stop_process(s).await; }
-    }
-}
-
-async fn restart_selected(state: &mut AppState) {
-    if let Some(shared) = state.selected_service_shared() {
-        tokio::spawn(async move { let _ = restart_process(shared).await; });
-    }
-}
-
-async fn fix_selected(state: &mut AppState) {
-    let proc_info = state.selected_service_proc().cloned();
-    let ai_tx = state.ai_tx.clone();
-    let no_ai = state.no_ai;
-
-    if let Some(proc) = proc_info {
-        // Check for fixable errors in both crashed status and live stderr
-        // (e.g. nodemon keeps the process "running" even after a crash)
-        let stderr_text = match &proc.status {
-            ProcessStatus::Crashed { ref stderr_tail, .. } => stderr_tail.clone(),
-            _ => proc.last_stderr.iter().cloned().collect::<Vec<_>>().join("\n"),
-        };
-        if !stderr_text.is_empty() {
-            let error_kind = categorize_error(&stderr_text);
-            if let Some(action) = auto_fix_action(&error_kind, &proc) {
-                state.run_message = Some("fixing...".to_string());
-                let shared = state.selected_service_shared();
-                let tx = ai_tx.clone();
-                tokio::spawn(async move {
-                    match execute_fix(&action).await {
-                        Ok(msg) => {
-                            if let Some(tx) = &tx { let _ = tx.send(format!("fixed: {}", msg)).await; }
-                            if let Some(s) = shared {
-                                tokio::time::sleep(Duration::from_secs(1)).await;
-                                let _ = restart_process(s).await;
-                            }
-                        }
-                        Err(e) => {
-                            if let Some(tx) = &tx { let _ = tx.send(format!("fix failed: {}", e)).await; }
-                        }
-                    }
-                });
-            } else if !no_ai {
-                state.run_message = Some("asking claude...".to_string());
-                let service = proc.id.clone();
-                let stderr = stderr_text.clone();
-                if let Some(tx) = ai_tx {
-                    tokio::spawn(async move {
-                        let r = diagnose_crash(&service, &stderr).await
-                            .unwrap_or_else(|| "couldn't reach Claude".to_string());
-                        let _ = tx.send(r).await;
-                    });
-                }
-            } else {
-                state.run_message = Some("unknown error — press [l] for logs".to_string());
-            }
-        }
-    }
-}
-
-// ── Helpers ────────────────────────────────────────────────────────────────────
-
-/// Build the context blob sent to Claude with a `/` question. Includes a status
-/// line per service PLUS recent logs — without the logs Claude can only see the
-/// status line and can't answer "why did X crash?" (the whole point). Focuses on
-/// the service the user is looking at, and always appends the stderr tail of any
-/// crashed service.
-fn build_context(state: &AppState) -> String {
-    let mut out = String::new();
-
-    out.push_str("Services (status):\n");
-    for pv in &state.projects {
-        for p in &pv.processes {
-            out.push_str(&format!(
-                "- {}: {} (port {}, cmd: {})\n",
-                p.id, p.status.label(), p.port, p.command
-            ));
-        }
-    }
-
-    // The service the user is currently looking at (mirrors the log panel).
-    let selected = state
-        .projects
-        .get(state.selected_project)
-        .and_then(|pv| pv.processes.get(state.selected_service.unwrap_or(0)));
-
-    if let Some(p) = selected {
-        let tail = recent_log_tail(p, 60);
-        if !tail.is_empty() {
-            out.push_str(&format!(
-                "\nRecent logs for {} ({}, last 60 lines):\n{}\n",
-                p.id,
-                p.status.label(),
-                tail
-            ));
-        }
-    }
-
-    // Crash details for any crashed service not already covered above.
-    let selected_id = selected.map(|p| p.id.as_str());
-    for pv in &state.projects {
-        for p in &pv.processes {
-            if Some(p.id.as_str()) == selected_id {
-                continue; // its fuller log is already included above
-            }
-            if let ProcessStatus::Crashed { exit_code, stderr_tail } = &p.status {
-                out.push_str(&format!(
-                    "\n{} crashed (exit {}):\n{}\n",
-                    p.id,
-                    exit_code,
-                    stderr_tail.trim()
-                ));
-            }
-        }
-    }
-
-    // Safety cap so an enormous log can't blow up the prompt.
-    const MAX: usize = 16_000;
-    if out.len() > MAX {
-        let cut = out
-            .char_indices()
-            .take_while(|(i, _)| *i <= MAX)
-            .last()
-            .map(|(i, _)| i)
-            .unwrap_or(0);
-        out.truncate(cut);
-        out.push_str("\n…(truncated)");
-    }
-    out
-}
-
-/// Last `n` lines of a process's combined log, ANSI-stripped, for AI context.
-fn recent_log_tail(p: &ManagedProcess, n: usize) -> String {
-    let total = p.combined_log.len();
-    let start = total.saturating_sub(n);
-    p.combined_log
-        .iter()
-        .skip(start)
-        .map(|l| crate::core::text::strip_ansi(l))
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 fn expand_path(path: &str) -> String {

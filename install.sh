@@ -15,7 +15,7 @@ NC='\033[0m'
 INSTALLER_VERSION="2026.03.17-10"
 RUNDEV_VERSION="${RUNDEV_VERSION:-latest}"
 INSTALL_DIR="/usr/local/bin"
-HELPER_PATH="/usr/local/bin/rundev-hosts-helper"
+HELPER_PATH="/opt/rundev/rundev-helper"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -61,13 +61,14 @@ rollback() {
     fi
 
     if [[ $INSTALLED_PFCTL -eq 1 ]]; then
+        # Empty only run.dev's anchor; `pfctl -d` would switch pf off for every other app too.
+        sudo pfctl -a rundev -F all 2>/dev/null || true
         sudo rm -f /etc/pf.anchors/rundev 2>/dev/null || true
-        sudo pfctl -d 2>/dev/null || true
         ok "Rolled back pfctl rules"
     fi
 
     if [[ $INSTALLED_PF_CONF -eq 1 ]]; then
-        sudo sed -i.bak '/# run.dev port forwarding/d;/rdr-anchor "rundev"/d;/anchor "rundev"/d' /etc/pf.conf 2>/dev/null || true
+        sudo sed -i.bak '/# run.dev port forwarding/d;/rdr-anchor "rundev"/d;/^anchor "rundev"/d;/^load anchor "rundev"/d' /etc/pf.conf 2>/dev/null || true
         sudo rm -f /etc/pf.conf.bak 2>/dev/null || true
         ok "Rolled back pf.conf changes"
     fi
@@ -335,49 +336,12 @@ install_rundev_binary() {
 # ── Privileged helper ─────────────────────────────────────────────────────────
 
 install_privileged_helper() {
-    CURRENT_USER="$(whoami)"
-
-    # This must stay in sync with HELPER_SCRIPT in src/core/hosts.rs
-    HELPER_SCRIPT='#!/bin/sh
-# rundev-hosts-helper — write /etc/hosts and flush DNS cache
-cat > /etc/hosts
-# Flush DNS so changes take effect immediately
-if command -v dscacheutil >/dev/null 2>&1; then
-    dscacheutil -flushcache 2>/dev/null
-    killall -HUP mDNSResponder 2>/dev/null || true
-elif command -v resolvectl >/dev/null 2>&1; then
-    resolvectl flush-caches 2>/dev/null || true
-elif command -v systemd-resolve >/dev/null 2>&1; then
-    systemd-resolve --flush-caches 2>/dev/null || true
-elif command -v nscd >/dev/null 2>&1; then
-    nscd -i hosts 2>/dev/null || true
-fi
-'
-
-    # Platform-specific sudoers line — must match sudoers_line() in src/main.rs
-    if [[ "$OS" == "macos" ]]; then
-        SUDOERS_RULE="# rundev sudoers
-${CURRENT_USER} ALL=(ALL) NOPASSWD: ${HELPER_PATH}, /sbin/pfctl"
-    else
-        SUDOERS_RULE="# rundev sudoers
-${CURRENT_USER} ALL=(ALL) NOPASSWD: ${HELPER_PATH}, /sbin/iptables, /usr/sbin/iptables, /sbin/iptables-save"
-    fi
-
-    TMP_HELPER="$(mktemp)"
-    TMP_SUDOERS="$(mktemp)"
-    printf '%s' "$HELPER_SCRIPT" > "$TMP_HELPER"
-    printf '%s\n' "$SUDOERS_RULE" > "$TMP_SUDOERS"
-
-    sudo sh -c "
-        cp '$TMP_HELPER' '$HELPER_PATH' && \
-        chmod 755 '$HELPER_PATH' && \
-        cp '$TMP_SUDOERS' /etc/sudoers.d/rundev && \
-        chmod 440 /etc/sudoers.d/rundev
-    " || fail "Failed to install privileged helper"
+    # The helper script, its sudoers rule and the root-owned install come from the binary itself
+    # (`rundev install-helper`), so install.sh and `rundev setup` cannot drift apart.
+    "$INSTALL_DIR/rundev" install-helper || fail "Failed to install privileged helper"
 
     INSTALLED_HELPER=1
     INSTALLED_SUDOERS=1
-    rm -f "$TMP_HELPER" "$TMP_SUDOERS"
 
     # Write sentinel so rundev knows setup has been run
     RUNDEV_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/rundev"
@@ -394,25 +358,12 @@ ${CURRENT_USER} ALL=(ALL) NOPASSWD: ${HELPER_PATH}, /sbin/iptables, /usr/sbin/ip
 
 setup_port_forwarding() {
     if [[ "$OS" == "macos" ]]; then
-        # Write pfctl anchor for 80→8080 and 443→8443
-        PF_ANCHOR="/etc/pf.anchors/rundev"
-        PF_RULES="rdr pass on lo0 proto tcp from any to any port 80 -> 127.0.0.1 port 1111
-rdr pass on lo0 proto tcp from any to any port 443 -> 127.0.0.1 port 1112"
-
-        TMP_ANCHOR="$(mktemp)"
-        printf '%s\n' "$PF_RULES" > "$TMP_ANCHOR"
-        sudo sh -c "cp '$TMP_ANCHOR' '$PF_ANCHOR' && chmod 644 '$PF_ANCHOR'" 2>/dev/null || true
-        rm -f "$TMP_ANCHOR"
-
-        # Ensure pf.conf references the rundev anchor
-        if ! sudo grep -q 'rdr-anchor "rundev"' /etc/pf.conf 2>/dev/null; then
-            sudo sh -c 'printf "\n# run.dev port forwarding\nrdr-anchor \"rundev\"\nanchor \"rundev\"\n" >> /etc/pf.conf' 2>/dev/null || true
-        fi
-
-        sudo pfctl -ef "$PF_ANCHOR" &>/dev/null 2>&1 || true
+        # `rundev install-helper` already wrote /etc/pf.anchors/rundev and put the anchor point into /etc/pf.conf;
+        # the helper's fixed `forward` loads the anchor. The main ruleset is never flushed.
+        sudo -n "$HELPER_PATH" forward || fail "Port forwarding failed"
         INSTALLED_PFCTL=1
         INSTALLED_PF_CONF=1
-        ok "Port forwarding: pfctl rules installed (80→1111, 443→1112)"
+        ok "Port forwarding: pf anchor rundev loaded (80→1111, 443→1112)"
     else
         # Linux: iptables redirect
         # Only redirect localhost-bound traffic — never touch outbound internet traffic
@@ -513,7 +464,7 @@ echo -e "  ${DIM}  • iptables — NAT rules for port forwarding (80→1111, 44
 fi
 echo -e "  ${DIM}  • Adds /usr/local/bin to your shell PATH (if not already there)${NC}"
 echo ""
-echo -e "  ${DIM}All changes can be reversed with: ${BOLD}rundev uninstall${NC}"
+echo -e "  ${DIM}Hosts entries and services are cleared with: ${BOLD}rundev clean${NC}"
 echo ""
 
 # Always ask for consent — read from /dev/tty so it works even when piped from curl

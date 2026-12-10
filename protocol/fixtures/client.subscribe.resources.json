@@ -1,0 +1,7 @@
+{
+  "req": 2,
+  "topics": [
+    "resources"
+  ],
+  "type": "subscribe"
+}

@@ -1,0 +1,11 @@
+{
+  "kind": "proxy",
+  "proxy": {
+    "http_port": 1111,
+    "https_port": 1112,
+    "reason": "port 1112 is held by rundev (pid 30111)",
+    "state": "failed"
+  },
+  "seq": 422,
+  "type": "event"
+}

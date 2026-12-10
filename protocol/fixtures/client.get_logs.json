@@ -1,0 +1,6 @@
+{
+  "req": 6,
+  "source": "service:harbor/api",
+  "tail": 200,
+  "type": "get_logs"
+}

@@ -1,17 +1,70 @@
+<h1 align="center">Run.dev</h1>
+
+<h3 align="center">Every local service, one menu bar.</h3>
 <p align="center">
-  <img src="https://img.shields.io/badge/rust-2021-orange?style=flat-square&logo=rust" alt="Rust 2021" />
-  <img src="https://img.shields.io/badge/version-0.3.8-blue?style=flat-square" alt="Version" />
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey?style=flat-square" alt="Platform" />
-  <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License" />
-  <img src="https://img.shields.io/badge/AI-Claude%20powered-blueviolet?style=flat-square" alt="AI Powered" />
+  Start and watch the services of all your projects, on real HTTPS <code>.local</code> domains, from the menu bar or the terminal.
 </p>
 
-<h1 align="center">run.dev</h1>
-
-<h3 align="center">AI-native local dev environment</h3>
 <p align="center">
-  <em>One dashboard. All your services. Zero config files to babysit.</em>
+  <img src="docs/media/app/rundev-panel-services.png" alt="The Run.dev menu bar panel: services of two projects, one crashed with its error" width="404" />
+  &nbsp;
+  <img src="docs/media/tui/tui-dashboard.svg" alt="The Run.dev terminal dashboard showing the same projects" width="560" />
 </p>
+
+```bash
+brew install --cask danieltamas/tap/rundev          # macOS: the menu bar app with the CLI inside
+curl -fsSL https://getrun.dev/install.sh | bash     # macOS or Linux: the CLI and the terminal dashboard
+```
+
+## Two windows, one engine
+
+A small background daemon owns the proxy, the domains and every service process. The menu bar app and
+the terminal dashboard are two views of it: start a service in one and the other shows it at once.
+Close both and your services keep running; the daemon starts again at login with nothing running.
+
+## The menu bar
+
+<p align="center">
+  <img src="docs/media/app/rundev-panel-deploys.png" alt="The Deploys tab of the menu bar panel" width="404" />
+  &nbsp;
+  <img src="docs/media/app/solidGlassLight-panel-services.png" alt="The menu bar panel in the light look" width="404" />
+</p>
+
+- What needs you first: a crashed service shows its last error line and a diagnose button.
+- Start, stop, restart, open a shell with the service env, open its domain.
+- Four tabs: Services, Domains, Deploys, Logs, each with search and filters.
+- Settings edit the same project files the terminal dashboard uses; an edit made in the terminal
+  meanwhile is reloaded, never overwritten.
+
+## Deploy
+
+Add deploy steps to a project (Settings, Projects, or the project YAML). The first press shows the branch
+and how many commits ship; the second press runs the steps. The log streams into the Deploys tab and
+`rundev logs deploy:<project>`, and a notification says how it ended. `rundev deploy <project>` does
+the same in a terminal.
+
+## Works with Cloak
+
+A project with a `.cloak` marker gets its secrets from the Cloak vault when a service starts. Values stay
+in the service's environment: they never reach the app, the socket, the logs or a file. With "Remember
+unlock" on, the daemon keeps them in memory for restarts and deploys and drops them on sleep and screen lock.
+
+## Works with Bton
+
+The daemon's `preview` action runs a project from another git worktree at `<branch>.<project>.local`, on free
+ports, beside your main copy. Two branches can run side by side. It is the hook Bton's review flow uses.
+
+## For agents
+
+Every command goes through the daemon and takes `--json`: one JSON value on stdout, stable exit codes.
+`rundev status --json` is the whole state; `rundev logs <project/service> --json` the recent lines.
+`rundev://project/<name>` links open the panel at a project; a link never starts or stops anything.
+See [SKILL.md](SKILL.md) and [docs/PROTOCOL.md](docs/PROTOCOL.md).
+
+## Measured cost
+
+With 6 services running and no client watching resources, the daemon used 0.07% CPU and 16 MB of memory
+(`scripts/perf.sh daemon` on an Apple silicon Mac). CPU and memory are sampled only while a client asks for them: 0.88% CPU then.
 
 ---
 
@@ -34,7 +87,7 @@ Run.dev is a single Rust binary that replaces all of that. It gives you:
 - **Process management** — spawn, monitor, restart. CPU and RAM stats per service, live
 - **Smart project scanning** — point it at a folder, it figures out `npm run dev` vs `cargo run` vs `go run .`
 - **AI crash diagnosis** — when something dies, Claude reads the stderr and tells you what went wrong
-- **Personality** — run.dev has moods. When everything works: 😎 *vibing*. When stuff crashes: 💀 *flatlined*
+- **Personality** — Run.dev has moods. When everything works: 😎 *vibing*. When stuff crashes: 💀 *flatlined*
 
 ```
   ██████╗ ██╗   ██╗███╗   ██╗  ██████╗ ███████╗██╗   ██╗
@@ -61,7 +114,7 @@ Run.dev is a single Rust binary that replaces all of that. It gives you:
   / ask claude something...
 ```
 
-## Install
+## Install details
 
 **One line:**
 
@@ -78,12 +131,12 @@ The installer shows you exactly what it will change before proceeding:
 
 **What changes on your system:**
 - `/etc/hosts` — adds entries for your local dev domains
-- `/etc/sudoers.d/rundev` — passwordless sudo for the hosts helper only
+- `/opt/rundev/rundev-helper` + `/etc/sudoers.d/rundev` — a root-owned helper; passwordless sudo covers only its three operations (hosts block, clear, port forwarding)
 - **macOS:** `/etc/pf.anchors/rundev` + `/etc/pf.conf` — pfctl firewall rules (port 80→1111, 443→1112)
 - **Linux:** iptables NAT rules for port forwarding (80→1111, 443→1112, localhost only)
 - Adds `/usr/local/bin` to your shell PATH (if not already there)
 
-All changes can be reversed with `rundev uninstall`. If the installer fails partway through, it automatically rolls back everything it changed.
+`rundev clean` removes the hosts entries, stops every service and clears the saved state. If the installer fails partway through, it automatically rolls back everything it changed.
 
 When run interactively (`bash install.sh`), you'll be prompted to confirm. When piped (`curl | bash`), it proceeds after showing the summary.
 
@@ -91,7 +144,7 @@ When run interactively (`bash install.sh`), you'll be prompted to confirm. When 
 
 ```bash
 git clone https://github.com/danieltamas/run.dev.git
-cd run.dev
+cd Run.dev
 make install
 ```
 
@@ -101,7 +154,7 @@ make install
 
 ```bash
 # Launch the dashboard (both commands work)
-rundev
+Run.dev
 run.dev
 
 # Press [a] to create a project → give it a name → get a .local domain
@@ -133,47 +186,60 @@ No Docker network. No Traefik. No nginx.conf. Just a binary that manages your pr
 Both `rundev` and `run.dev` work as the command name.
 
 ```bash
-rundev                    # Open the TUI dashboard
-rundev up [project]       # Start project(s) and open dashboard
-rundev down [project]     # Stop project(s)
-rundev status             # Quick status check (no TUI)
-rundev list               # List all projects and services
-rundev doctor             # Health check — ports, certs, hosts, helper
-rundev clean              # Stop everything, remove /etc/hosts entries
-rundev setup              # Re-install privileged helper + port forwarding
+rundev                      # Open the TUI dashboard
+rundev up [project]         # Start project(s)
+rundev down [project]       # Stop project(s)
+rundev status               # Quick status check (no TUI)
+rundev list                 # List all projects and services
+rundev logs <project/svc>   # Last log lines (or deploy:<project> for a deploy log)
+rundev shell <project/svc>  # Shell in the service dir with its env (.env, YAML, Cloak)
+rundev deploy <project>     # Show what ships, then confirm with "y" (needs a terminal)
+rundev preview <project> <branch> <path>  # Run a worktree at <branch>.<domain> on free ports
+rundev preview-stop <project> <branch>   # Stop that preview
+rundev remove <project>     # Delete a project config
+rundev doctor               # Health check — ports, certs, hosts, helper, redirect
+rundev clean                # Stop everything, remove /etc/hosts entries
+rundev setup                # Re-install privileged helper + port forwarding + login unit
+rundev daemon               # The background engine (started at login and by any command)
 ```
 
 **Flags:**
 
 | Flag | What it does |
 |------|--------------|
-| `--no-proxy` | Skip the reverse proxy |
-| `--no-ssl` | Skip SSL certificate setup |
-| `--no-ai` | Disable Claude integration |
-| `-v` | Verbose/debug output |
+| `--json` | Print exactly one JSON value (a protocol message) instead of text |
+| `--no-ai` | Turn off the AI keys (`f`, `/`) in the terminal dashboard |
 
 ## Keyboard Shortcuts
 
 | Key | Action |
 |-----|--------|
 | `j` / `k` | Navigate up/down |
-| `Enter` | Expand/collapse project |
+| `Enter` | Expand/collapse a project; on a service, open its menu |
 | `a` | Add project or service |
-| `s` | Start selected service |
-| `x` | Stop selected service |
-| `r` | Restart selected service |
+| `n` | New project |
+| `e` | Rename the selected project or edit the selected service |
+| `s` | Start the selected service (on a project row: every service of the project) |
+| `x` | Stop the selected service (on a project row: the whole project) |
+| `r` | Restart the selected service (on a project row: the whole project) |
 | `f` | Auto-fix crashed service |
-| `l` | Toggle log panel |
+| `l` / `Tab` | Toggle log panel |
 | `c` / `y` | Copy the selected service's logs to the clipboard |
+| `t` | Shell in the service directory with its env (`rundev shell`) |
+| `d` | Deploy the selected project: first press shows what ships, second press confirms |
+| `Delete` / `Backspace` | Delete the selected project or service (asks first) |
 | `/` | Ask Claude a question |
-| `q` | Quit (services keep running) |
+| `q` | Quit: `l` leaves everything running, `s` stops everything |
 | `Q` | Quit and stop everything |
+
+The dashboard is a window onto `rundev daemon`, which keeps services and domains running after
+you quit it. The status bar says "menu bar app connected" when RunDev.app is open too.
 
 Mouse works too. Click things. Scroll things. **Drag inside the log panel to select log text** — it's copied to your clipboard on release. It's 2026.
 
 ## Project Detection
 
-Point run.dev at a folder and it knows what to do:
+Point Run.dev at a folder and it knows what to do:
 
 | It finds | It suggests |
 |----------|-------------|
@@ -200,7 +266,7 @@ Run.dev watches all your services and expresses how things are going:
 | Flatlined | 💀 | Everything is down |
 | Fixing | 🔧 | Auto-restart in progress |
 
-When something crashes, run.dev doesn't just show you an exit code. It reads the stderr, categorizes the error, and gives you a personality-driven message with a suggested fix:
+When something crashes, Run.dev doesn't just show you an exit code. It reads the stderr, categorizes the error, and gives you a personality-driven message with a suggested fix:
 
 ```
 ✗ api    bro, api is ded. port 4000 is already taken.
@@ -211,17 +277,17 @@ Press `[f]` and it kills the process hogging the port. Press `/` and ask Claude 
 
 ## AI Integration (Optional)
 
-Run.dev is built to work with [Claude Code](https://docs.anthropic.com/en/docs/claude-code), Anthropic's local CLI agent. When a service crashes, run.dev doesn't just show you the exit code — it sends the stderr to Claude for a real diagnosis. Claude reads the logs, understands the context, and tells you what actually went wrong.
+Run.dev is built to work with [Claude Code](https://docs.anthropic.com/en/docs/claude-code), Anthropic's local CLI agent. When a service crashes, Run.dev doesn't just show you the exit code — it sends the stderr to Claude for a real diagnosis. Claude reads the logs, understands the context, and tells you what actually went wrong.
 
 **What you get:**
 
 - **Crash diagnosis** — a service dies, Claude reads the stderr and explains what happened and how to fix it
 - **Live debug sessions** — press `/` in the dashboard, ask Claude anything about your running services. It knows your project structure, your routes, your ports — it answers in context
-- **Auto-fix suggestions** — for common errors (port conflicts, missing modules, connection failures), run.dev suggests a fix. Press `[f]` and it handles it
+- **Auto-fix suggestions** — for common errors (port conflicts, missing modules, connection failures), Run.dev suggests a fix. Press `[f]` and it handles it
 
 Run.dev talks to Claude Code — your code and logs never leave your machine.
 
-Configure it in `~/.config/rundev/config.yaml`:
+Configure it in `config.yaml` in the config folder (`~/Library/Application Support/rundev/` on macOS, `~/.config/rundev/` on Linux). There is no default: without this line, AI is off.
 
 ```yaml
 claude_proxy: http://localhost:3456/v1
@@ -275,16 +341,16 @@ Everything lives in `~/.config/rundev/` (or `~/Library/Application Support/runde
 No. Press `q` and they keep running in the background. Next time you open run.dev, it reconnects. Press `Q` (capital) to stop everything on exit.
 
 **Does it work with Docker services?**
-Run.dev manages processes directly — it doesn't orchestrate containers. If your service runs with a shell command, run.dev can manage it. If it only runs in Docker, you'd run `docker compose up` as the service command.
+Run.dev manages processes directly — it doesn't orchestrate containers. If your service runs with a shell command, Run.dev can manage it. If it only runs in Docker, you'd run `docker compose up` as the service command.
 
 **Do I need to trust the self-signed certs?**
 Run.dev uses mkcert to generate locally-trusted certs — green padlock out of the box, no manual trust needed. If mkcert isn't available, it falls back to rcgen self-signed certs (browsers will show a warning you can click through once).
 
 **Does it work with Chrome's DNS-over-HTTPS?**
-Chrome with "Use secure DNS" enabled bypasses `/etc/hosts` entirely. If your local domains aren't resolving, go to `chrome://settings/security` and disable "Use secure DNS". Safari, Firefox, curl, and all other tools work out of the box — run.dev writes both IPv4 and IPv6 entries to prevent Happy Eyeballs from falling back to production addresses.
+Chrome with "Use secure DNS" enabled bypasses `/etc/hosts` entirely. If your local domains aren't resolving, go to `chrome://settings/security` and disable "Use secure DNS". Safari, Firefox, curl, and all other tools work out of the box — Run.dev writes both IPv4 and IPv6 entries to prevent Happy Eyeballs from falling back to production addresses.
 
 **My domains stopped working after a while, but the dashboard says the proxy is running.**
-This used to happen when the OS dropped run.dev's port-forwarding rules underneath it — macOS flushes them across sleep/wake, and Docker or a firewall reload can wipe them on Linux. The listeners stayed up (so the dashboard looked fine) but browser traffic no longer reached them. run.dev now re-checks the redirect every few seconds and re-applies it automatically, so it recovers without a restart; you'll briefly see a "port forwarding inactive — re-applying" notice while it heals. Run `rundev doctor` to confirm the redirect is routing.
+This used to happen when the OS dropped run.dev's port-forwarding rules underneath it — macOS flushes them across sleep/wake, and Docker or a firewall reload can wipe them on Linux. The listeners stayed up (so the dashboard looked fine) but browser traffic no longer reached them. Run.dev now re-checks the redirect every few seconds and re-applies it automatically, so it recovers without a restart; you'll briefly see a "port forwarding inactive — re-applying" notice while it heals. Run `rundev doctor` to confirm the redirect is routing.
 
 **What about Windows?**
 Not yet. macOS and Linux only. WSL might work but isn't tested.

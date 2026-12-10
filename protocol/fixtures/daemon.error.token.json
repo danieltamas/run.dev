@@ -1,0 +1,6 @@
+{
+  "code": "token",
+  "message": "the deploy token expired",
+  "req": 11,
+  "type": "error"
+}

@@ -1,0 +1,13 @@
+{
+  "kind": "log",
+  "lines": [
+    {
+      "stream": "stdout",
+      "text": "Everything up-to-date",
+      "ts_ms": 1765370000500
+    }
+  ],
+  "seq": 420,
+  "source": "deploy:harbor",
+  "type": "event"
+}

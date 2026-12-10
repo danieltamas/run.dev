@@ -15,8 +15,8 @@ use ratatui::{
     Frame,
 };
 
-use crate::app::{AppState, ProjectView, RowInfo};
 use crate::ai::mood::{crash_message, CrashInfo};
+use crate::app::{AppState, ProjectView, RowInfo};
 use crate::core::config::resolve_domain;
 use crate::core::process::ProcessStatus;
 use crate::core::resources::{format_bytes, format_cpu};
@@ -49,7 +49,7 @@ pub fn render_dashboard(f: &mut Frame, area: Rect, state: &mut AppState) {
         .constraints([
             Constraint::Length(BANNER_HEIGHT),
             Constraint::Min(0),
-            Constraint::Length(1), // Error bar (blank when no error)
+            Constraint::Length(1),          // Error bar (blank when no error)
             Constraint::Length(cmd_height), // AI command bar (grows on input/answer)
         ])
         .split(area);
@@ -140,20 +140,21 @@ fn render_banner(f: &mut Frame, area: Rect, state: &AppState) {
 
     for (i, line) in ART.iter().enumerate() {
         f.render_widget(
-            Paragraph::new(*line)
-                .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+            Paragraph::new(*line).style(
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
             left[i + 1],
         );
     }
 
     f.render_widget(
-        Paragraph::new("Daniel Tamas")
-            .style(Style::default().add_modifier(Modifier::DIM)),
+        Paragraph::new("Daniel Tamas").style(Style::default().add_modifier(Modifier::DIM)),
         left[8],
     );
     f.render_widget(
-        Paragraph::new("hello@danieltamas.com")
-            .style(Style::default().add_modifier(Modifier::DIM)),
+        Paragraph::new("hello@danieltamas.com").style(Style::default().add_modifier(Modifier::DIM)),
         left[9],
     );
     let (msg, price, chars_shown, is_typing) = support_message();
@@ -168,19 +169,20 @@ fn render_banner(f: &mut Frame, area: Rect, state: &AppState) {
             Span::styled("▌", Style::default().fg(pink)),
         ])
     } else {
-        Line::from(vec![
-            Span::styled(format!(" {} — {} USDC", msg, price), Style::default().fg(pink)),
-        ])
+        Line::from(vec![Span::styled(
+            format!(" {} — {} USDC", msg, price),
+            Style::default().fg(pink),
+        )])
     };
     let line2 = if is_typing {
         Line::from(vec![])
     } else {
-        Line::from(vec![
-            Span::styled(
-                format!(" → dani.fkey.id/?amount={}&token=USDC&chain=base", price),
-                Style::default().fg(link_color).add_modifier(Modifier::UNDERLINED),
-            ),
-        ])
+        Line::from(vec![Span::styled(
+            format!(" → dani.fkey.id/?amount={}&token=USDC&chain=base", price),
+            Style::default()
+                .fg(link_color)
+                .add_modifier(Modifier::UNDERLINED),
+        )])
     };
     f.render_widget(
         Paragraph::new(Text::from(vec![line1, line2])),
@@ -215,7 +217,9 @@ fn render_banner(f: &mut Frame, area: Rect, state: &AppState) {
         Line::from(vec![
             Span::styled(
                 format!("{}/{}", running, total),
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
             ),
             Span::styled(" services  ", Style::default()),
             Span::raw(mood.emoji()),
@@ -234,7 +238,7 @@ fn render_banner(f: &mut Frame, area: Rect, state: &AppState) {
         right[3],
     );
     f.render_widget(
-        Paragraph::new("[s] start  [x] stop  [p] pause").style(dim),
+        Paragraph::new("[s] start  [x] stop  [d] deploy").style(dim),
         right[4],
     );
     f.render_widget(
@@ -242,7 +246,7 @@ fn render_banner(f: &mut Frame, area: Rect, state: &AppState) {
         right[5],
     );
     f.render_widget(
-        Paragraph::new("[d] delete  [/] ask AI  [q] quit").style(dim),
+        Paragraph::new("[del] delete  [/] ask AI  [q] quit").style(dim),
         right[6],
     );
 
@@ -250,7 +254,10 @@ fn render_banner(f: &mut Frame, area: Rect, state: &AppState) {
     let proj_count = state.projects.len();
     let count_line = if proj_count == 0 {
         Line::from(vec![
-            Span::styled("no projects yet", Style::default().add_modifier(Modifier::DIM)),
+            Span::styled(
+                "no projects yet",
+                Style::default().add_modifier(Modifier::DIM),
+            ),
             Span::styled(
                 format!("  v{}", VERSION),
                 Style::default().add_modifier(Modifier::DIM),
@@ -260,7 +267,9 @@ fn render_banner(f: &mut Frame, area: Rect, state: &AppState) {
         Line::from(vec![
             Span::styled(
                 format!("{}", proj_count),
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
             ),
             Span::raw(format!(
                 " project{}  configured",
@@ -279,60 +288,111 @@ fn render_banner(f: &mut Frame, area: Rect, state: &AppState) {
 
 /// Returns `(msg, price, chars_to_show, is_typing)` for the animated support row.
 /// Message rotates every 10 seconds and is revealed with a typewriter effect.
+/// When set (non-zero), the footer reads this time instead of the clock, so `rundev render-tui` draws the same
+/// frame every run.
+pub static FROZEN_CLOCK_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn support_message() -> (&'static str, &'static str, usize, bool) {
     const ITEMS: &[(&str, &str)] = &[
-        ("BUY ME a mass spectrometer from 1987",                       "42.00"),
-        ("BUY ME a mass-produced samurai sword from alibaba",          "9.99"),
-        ("BUY ME a used roomba with trust issues",                     "9.99"),
-        ("BUY ME a 55-gallon drum of lube (it's for the servers)",     "69.00"),
-        ("BUY ME a nokia 3310 (for emotional support)",                "9.99"),
-        ("BUY ME a life-size cardboard cutout of linus torvalds",      "13.37"),
-        ("BUY ME an industrial cheese wheel",                          "19.99"),
-        ("BUY ME a decommissioned stop sign",                          "11.00"),
-        ("BUY ME a bluetooth-enabled ouija board",                     "19.19"),
-        ("BUY ME a used oscilloscope with existential dread",          "11.11"),
-        ("BUY ME a vintage 56k modem for nostalgia reasons",           "14.40"),
-        ("BUY ME a 3d-printed tyrannosaurus femur",                    "18.88"),
-        ("BUY ME a taxidermied squirrel in business casual",           "14.99"),
-        ("BUY ME a fog machine for the standup meeting",               "24.99"),
-        ("BUY ME a rotary phone that makes me feel important",         "31.41"),
-        ("BUY ME a nasa surplus o-ring (unused, obviously)",           "27.18"),
-        ("BUY ME a bag of resistors i'll never use",                   "12.34"),
-        ("BUY ME a hammer for extremely light tapping",                "9.99"),
-        ("BUY ME a fax service subscription (fully ironic)",           "40.40"),
-        ("BUY ME a second-hand dentist chair (for vibes)",             "21.00"),
-        ("BUY ME a pallet of post-it notes (load-bearing)",            "55.55"),
-        ("BUY ME a server rack turned into furniture",                 "17.76"),
-        ("BUY ME a certificate of authenticity for something fake",    "22.22"),
-        ("BUY ME 1000 yards of bubble wrap (therapeutic)",             "9.99"),
-        ("BUY ME an expired globe (geopolitics not included)",         "44.44"),
-        ("BUY ME a broken laptop that once belonged to a philosopher", "10.10"),
-        ("BUY ME a surplus military compass (true north only)",        "33.33"),
-        ("BUY ME a commercial ice cream maker and no regrets",         "12.34"),
-        ("BUY ME a decommissioned fire extinguisher (decorative)",     "9.99"),
-        ("BUY ME a typewriter so i can feel things",                   "15.00"),
-        ("BUY ME a second hand dick pump (gently used)",               "29.99"),
-        ("BUY ME several wooden buttplugs (artisanal)",                "19.99"),
-        ("BUY ME a horse-sized dildo for debugging motivation",        "69.69"),
-        ("BUY ME a used fleshlight and zero context",                  "9.99"),
-        ("BUY ME a pair of nipple clamps i can expense as hardware",   "14.20"),
-        ("BUY ME a glory hole kit (networking purposes)",              "42.00"),
-        ("BUY ME a prostate massager labeled 'senior developer tool'", "39.99"),
-        ("BUY ME an onlyfans subscription (for research)",             "9.99"),
-        ("BUY ME a fursuit head for the sprint retrospective",         "199.00"),
-        ("BUY ME a leather daddy outfit for production deployments",   "88.88"),
+        ("BUY ME a mass spectrometer from 1987", "42.00"),
+        ("BUY ME a mass-produced samurai sword from alibaba", "9.99"),
+        ("BUY ME a used roomba with trust issues", "9.99"),
+        (
+            "BUY ME a 55-gallon drum of lube (it's for the servers)",
+            "69.00",
+        ),
+        ("BUY ME a nokia 3310 (for emotional support)", "9.99"),
+        (
+            "BUY ME a life-size cardboard cutout of linus torvalds",
+            "13.37",
+        ),
+        ("BUY ME an industrial cheese wheel", "19.99"),
+        ("BUY ME a decommissioned stop sign", "11.00"),
+        ("BUY ME a bluetooth-enabled ouija board", "19.19"),
+        ("BUY ME a used oscilloscope with existential dread", "11.11"),
+        ("BUY ME a vintage 56k modem for nostalgia reasons", "14.40"),
+        ("BUY ME a 3d-printed tyrannosaurus femur", "18.88"),
+        ("BUY ME a taxidermied squirrel in business casual", "14.99"),
+        ("BUY ME a fog machine for the standup meeting", "24.99"),
+        (
+            "BUY ME a rotary phone that makes me feel important",
+            "31.41",
+        ),
+        ("BUY ME a nasa surplus o-ring (unused, obviously)", "27.18"),
+        ("BUY ME a bag of resistors i'll never use", "12.34"),
+        ("BUY ME a hammer for extremely light tapping", "9.99"),
+        ("BUY ME a fax service subscription (fully ironic)", "40.40"),
+        ("BUY ME a second-hand dentist chair (for vibes)", "21.00"),
+        ("BUY ME a pallet of post-it notes (load-bearing)", "55.55"),
+        ("BUY ME a server rack turned into furniture", "17.76"),
+        (
+            "BUY ME a certificate of authenticity for something fake",
+            "22.22",
+        ),
+        ("BUY ME 1000 yards of bubble wrap (therapeutic)", "9.99"),
+        (
+            "BUY ME an expired globe (geopolitics not included)",
+            "44.44",
+        ),
+        (
+            "BUY ME a broken laptop that once belonged to a philosopher",
+            "10.10",
+        ),
+        (
+            "BUY ME a surplus military compass (true north only)",
+            "33.33",
+        ),
+        (
+            "BUY ME a commercial ice cream maker and no regrets",
+            "12.34",
+        ),
+        (
+            "BUY ME a decommissioned fire extinguisher (decorative)",
+            "9.99",
+        ),
+        ("BUY ME a typewriter so i can feel things", "15.00"),
+        ("BUY ME a second hand dick pump (gently used)", "29.99"),
+        ("BUY ME several wooden buttplugs (artisanal)", "19.99"),
+        (
+            "BUY ME a horse-sized dildo for debugging motivation",
+            "69.69",
+        ),
+        ("BUY ME a used fleshlight and zero context", "9.99"),
+        (
+            "BUY ME a pair of nipple clamps i can expense as hardware",
+            "14.20",
+        ),
+        ("BUY ME a glory hole kit (networking purposes)", "42.00"),
+        (
+            "BUY ME a prostate massager labeled 'senior developer tool'",
+            "39.99",
+        ),
+        ("BUY ME an onlyfans subscription (for research)", "9.99"),
+        (
+            "BUY ME a fursuit head for the sprint retrospective",
+            "199.00",
+        ),
+        (
+            "BUY ME a leather daddy outfit for production deployments",
+            "88.88",
+        ),
     ];
 
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let idx      = (ms / 30_000) as usize % ITEMS.len();
-    let window   = (ms % 30_000) as usize; // 0..29999 ms into current cycle
+    let frozen = FROZEN_CLOCK_MS.load(std::sync::atomic::Ordering::Relaxed) as u128;
+    let ms = if frozen > 0 {
+        frozen
+    } else {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    };
+    let idx = (ms / 30_000) as usize % ITEMS.len();
+    let window = (ms % 30_000) as usize; // 0..29999 ms into current cycle
     let (msg, price) = ITEMS[idx];
-    let total_chars  = msg.chars().count();
+    let total_chars = msg.chars().count();
     // Reveal one character every 60ms (smooth typewriter feel)
-    let chars_shown  = (window / 60).min(total_chars);
+    let chars_shown = (window / 60).min(total_chars);
     let is_typing = chars_shown < total_chars;
     (msg, price, chars_shown, is_typing)
 }
@@ -340,14 +400,15 @@ fn support_message() -> (&'static str, &'static str, usize, bool) {
 // ── Projects ───────────────────────────────────────────────────────────────────
 
 // Fixed widths for the right-side stats columns
-const COL_URL:     usize = 30;
-const COL_LOCAL:   usize = 14;
-const COL_NET:     usize =  6; // "1.2G" / "128M" / "42K"
-const COL_MEM:     usize =  5;
-const COL_CPU:     usize =  5;
-const COL_RPAD:    usize =  3;
+const COL_URL: usize = 30;
+const COL_LOCAL: usize = 14;
+const COL_NET: usize = 6; // "1.2G" / "128M" / "42K"
+const COL_MEM: usize = 5;
+const COL_CPU: usize = 5;
+const COL_RPAD: usize = 3;
 // spacers between columns
-const RIGHT_TOTAL: usize = COL_URL + 2 + COL_LOCAL + 2 + COL_NET + 1 + COL_NET + 2 + COL_MEM + 1 + COL_CPU + COL_RPAD;
+const RIGHT_TOTAL: usize =
+    COL_URL + 2 + COL_LOCAL + 2 + COL_NET + 1 + COL_NET + 2 + COL_MEM + 1 + COL_CPU + COL_RPAD;
 
 fn render_projects(f: &mut Frame, area: Rect, state: &mut AppState) {
     // Inner width available to List items (subtract 2 for borders)
@@ -366,7 +427,9 @@ fn render_projects(f: &mut Frame, area: Rect, state: &mut AppState) {
     let mut current_y = area.y + 1; // +1 for top border
 
     // Column headers
-    let hdr = Style::default().fg(Color::DarkGray).add_modifier(Modifier::DIM);
+    let hdr = Style::default()
+        .fg(Color::DarkGray)
+        .add_modifier(Modifier::DIM);
     items.push(ListItem::new(Line::from(vec![
         Span::styled(" ".repeat(HDR_INDENT), hdr),
         Span::styled(format!("{:<width$}", "service", width = hdr_name_w), hdr),
@@ -397,7 +460,9 @@ fn render_projects(f: &mut Frame, area: Rect, state: &mut AppState) {
         current_y += 1;
 
         let proj_style = if is_sel_proj && state.selected_service.is_none() {
-            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(Color::White)
         };
@@ -411,7 +476,11 @@ fn render_projects(f: &mut Frame, area: Rect, state: &mut AppState) {
             ),
             Span::styled(pv.config.name.clone(), proj_style),
             Span::styled(
-                format!("  {} service{}", svc_count, if svc_count == 1 { "" } else { "s" }),
+                format!(
+                    "  {} service{}",
+                    svc_count,
+                    if svc_count == 1 { "" } else { "s" }
+                ),
                 count_dim,
             ),
             Span::raw("  "),
@@ -445,7 +514,9 @@ fn render_projects(f: &mut Frame, area: Rect, state: &mut AppState) {
                 let cpu = format_cpu(proc.cpu_percent);
 
                 let name_style = if is_sel {
-                    Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD)
                 } else {
                     Style::default().fg(Color::Gray)
                 };
@@ -458,9 +529,9 @@ fn render_projects(f: &mut Frame, area: Rect, state: &mut AppState) {
 
                 // Show status label when transitioning; URL when running/stopped
                 let status_label = match &proc.status {
-                    ProcessStatus::Starting    => Some("  starting…"),
-                    ProcessStatus::Restarting  => Some("  restarting…"),
-                    _                          => None,
+                    ProcessStatus::Starting => Some("  starting…"),
+                    ProcessStatus::Restarting => Some("  restarting…"),
+                    _ => None,
                 };
 
                 let mut row_spans = vec![
@@ -575,8 +646,7 @@ fn render_projects(f: &mut Frame, area: Rect, state: &mut AppState) {
         ))));
     }
 
-    let list = List::new(items)
-        .block(Block::default().borders(Borders::ALL).title(" projects "));
+    let list = List::new(items).block(Block::default().borders(Borders::ALL).title(" projects "));
     f.render_widget(list, area);
 }
 
@@ -611,6 +681,8 @@ fn render_command_bar(f: &mut Frame, area: Rect, state: &AppState) {
         format!("🧠 > {}_", state.command_input)
     } else if let Some(ref msg) = state.run_message {
         format!("🧠 {}", msg)
+    } else if state.app_connected {
+        "🧠 press [/] to ask me anything  ·  menu bar app connected".to_string()
     } else {
         "🧠 press [/] to ask me anything".to_string()
     };
@@ -621,7 +693,9 @@ fn render_command_bar(f: &mut Frame, area: Rect, state: &AppState) {
         Style::default().fg(Color::DarkGray)
     };
 
-    let mut para = Paragraph::new(content).style(style).wrap(Wrap { trim: false });
+    let mut para = Paragraph::new(content)
+        .style(style)
+        .wrap(Wrap { trim: false });
 
     // While typing, keep the cursor (end of input) on screen if it overflows the
     // grown area — scroll so the last wrapped row is visible.
@@ -639,10 +713,19 @@ fn render_command_bar(f: &mut Frame, area: Rect, state: &AppState) {
 
 // ── URL building ───────────────────────────────────────────────────────────────
 
-fn build_urls(svc_name: &str, subdomain: &str, project_domain: &str, port: u16) -> (String, String) {
+fn build_urls(
+    svc_name: &str,
+    subdomain: &str,
+    project_domain: &str,
+    port: u16,
+) -> (String, String) {
     let local_url = format!("localhost:{}", port);
     let full_domain = effective_domain(svc_name, subdomain, project_domain);
-    let scheme = if cert_exists(project_domain) { "https" } else { "http" };
+    let scheme = if cert_exists(project_domain) {
+        "https"
+    } else {
+        "http"
+    };
     let domain_url = format!("{}://{}", scheme, full_domain);
     (domain_url, local_url)
 }
@@ -683,15 +766,34 @@ fn status_color(status: &ProcessStatus) -> Color {
 
 fn project_mood_emoji(pv: &ProjectView) -> &'static str {
     let total = pv.processes.len();
-    if total == 0 { return "○"; }
-    let running = pv.processes.iter().filter(|p| p.status == ProcessStatus::Running).count();
-    let crashed = pv.processes.iter().filter(|p| p.status.is_crashed()).count();
-    if crashed == 0 && running == total { "✨" }
-    else if crashed > 0 && running > 0 { "⚠" }
-    else if running == 0 && crashed > 0 { "💀" }
-    else { "○" }
+    if total == 0 {
+        return "○";
+    }
+    let running = pv
+        .processes
+        .iter()
+        .filter(|p| p.status == ProcessStatus::Running)
+        .count();
+    let crashed = pv
+        .processes
+        .iter()
+        .filter(|p| p.status.is_crashed())
+        .count();
+    if crashed == 0 && running == total {
+        "✨"
+    } else if crashed > 0 && running > 0 {
+        "⚠"
+    } else if running == 0 && crashed > 0 {
+        "💀"
+    } else {
+        "○"
+    }
 }
 
 fn truncate(s: &str, max: usize) -> String {
-    if s.len() <= max { s.to_string() } else { s[..max].to_string() }
+    if s.len() <= max {
+        s.to_string()
+    } else {
+        s[..max].to_string()
+    }
 }

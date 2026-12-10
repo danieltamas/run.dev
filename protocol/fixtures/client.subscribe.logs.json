@@ -1,0 +1,7 @@
+{
+  "req": 3,
+  "topics": [
+    "logs:service:harbor/api"
+  ],
+  "type": "subscribe"
+}

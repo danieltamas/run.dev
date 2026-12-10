@@ -2,6 +2,8 @@
 
 > AI-native local dev environment. One dashboard. All your services. Zero config files to babysit.
 
+Current version: 0.3.8
+
 run.dev (binary: `rundev`) is a single Rust binary that replaces MAMP, nginx configs, and Docker Compose for local development. It provides a TUI dashboard, automatic local domains with real HTTPS, a reverse proxy, process management, and AI-powered crash diagnosis via Claude.
 
 ## Who it's for
@@ -48,7 +50,7 @@ Or build from source:
 
 ```bash
 git clone https://github.com/danieltamas/run.dev.git
-cd run.dev
+cd Run.dev
 make install
 ```
 
@@ -63,7 +65,15 @@ Requirements: Rust toolchain. No Node, Python, Docker, or external certificate t
 - `rundev list` — list all projects and services
 - `rundev doctor` — health check (ports, certs, hosts, helper, redirect routing)
 - `rundev clean` — stop everything, remove /etc/hosts entries
-- `rundev setup` — install privileged helper + port forwarding
+- `rundev setup` — install privileged helper + port forwarding + login unit
+- `rundev logs <project/svc>` — last log lines (or `deploy:<project>` for a deploy log)
+- `rundev shell <project/svc>` — shell in the service directory with its env (.env, YAML, Cloak)
+- `rundev deploy <project>` — show what ships, then confirm with "y"
+- `rundev preview <project> <branch> <path>` - run a worktree at `<branch>.<domain>` on free ports; `rundev preview-stop <project> <branch>` stops it
+- `rundev remove <project>` — delete a project config
+- `rundev daemon` — the background engine (started at login and by any command)
+
+Every command talks to the daemon and accepts `--json`. The macOS menu bar app (RunDev.app) is a second client of the same daemon.
 
 ## Config
 

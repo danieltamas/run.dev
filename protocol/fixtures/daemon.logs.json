@@ -1,0 +1,22 @@
+{
+  "lines": [
+    {
+      "stream": "stdout",
+      "text": "listening on :4100",
+      "ts_ms": 1765369998000
+    },
+    {
+      "stream": "stderr",
+      "text": "warn: slow query 812 ms",
+      "ts_ms": 1765369999000
+    },
+    {
+      "stream": "system",
+      "text": "restarted by app",
+      "ts_ms": 1765370000000
+    }
+  ],
+  "req": 6,
+  "source": "service:harbor/api",
+  "type": "logs"
+}

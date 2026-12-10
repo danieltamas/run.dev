@@ -16,8 +16,8 @@ This plan does 3 things:
 2. It makes every surface a client of the daemon: the TUI, every CLI command (`--json`) and the new
    menu bar app. All clients read one source of truth and never overlap.
 3. It adds RunDev.app, a macOS menu bar app with every CLI function and a Deploy button per project.
-   The app follows the family design standard (MacMax, Bton, RMJ, Agencil) through one shared kit
-   package.
+   The app follows the family design standard (MacMax, Bton, RMJ, Agencil) through the house kit,
+   kept in the private repo `danieltamas/mac-kit` and copied into `macos/Vendor/mac-kit` (U7).
 
 ## Desired outcome
 
@@ -54,21 +54,21 @@ Update this table when a unit gate passes. A unit is done only when its gate exi
 
 | Unit | Title | Depends on | Gate | Status |
 |------|-------|------------|------|--------|
-| U0 | Feasibility checks, protocol, acceptance tests, scripts | - | `scripts/gate.sh u0` | in progress: feasibility checks 1-3 done (`docs/feasibility.md`) |
-| U1 | Daemon core | U0 | `scripts/gate.sh u1` | todo |
-| U2 | Socket protocol and test client | U1 | `scripts/gate.sh u2` | todo |
-| U5 | Deploy engine | U2 | `scripts/gate.sh u5` | todo |
-| U3 | TUI as a client | U2, U5 | `scripts/gate.sh u3` and `scripts/e2e.sh tui` | todo |
-| U4 | CLI `--json` and `rundev shell` | U2, U5 | `scripts/gate.sh u4` | todo |
-| U6 | On-demand scan, exit watch, daemon perf | U2 | `scripts/gate.sh u6` and `scripts/perf.sh daemon` | todo |
-| U7 | Shared kit package | U0, D5 | `scripts/gate.sh u7` | todo |
-| U8 | App skeleton | U0, U7 | `scripts/gate.sh u8` | todo |
-| U9 | Panel | U8, U3, U5 | `scripts/gate.sh u9` and `scripts/e2e.sh app` | todo |
-| U10 | Settings | U8, U4, U5 | `scripts/gate.sh u10` | todo |
-| U11 | Cloak unlock memory, links, preview API | U5, U9 | `scripts/gate.sh u11` | todo |
-| U12 | Packaging and update path (dry run) | U9, U10 | `scripts/gate.sh u12` | todo |
-| U13 | Public face | U12 | `scripts/gate.sh u13` and the designer hand-off block | todo |
-| U14 | Final review, release, post-release checks | all | "Review procedure" complete | todo |
+| U0 | Feasibility checks, protocol, acceptance tests, scripts | - | `scripts/gate.sh u0` | done 2026-12-10: `docs/feasibility.md`, `docs/PROTOCOL.md` + `protocol/fixtures/` (41), acceptance tests U1-U13 (46, hashed in `docs/acceptance-hashes.txt`), threat model in `SECURITY.md`, `scripts/{gate,acceptance,e2e,perf,check}.sh`; gate green, U1-U13 gates red |
+| U1 | Daemon core | U0 | `scripts/gate.sh u1` | done 2026-12-10: `rundev daemon` (`src/daemon/`: lock, held-port check, socket, engine, hosts sync, login unit in `rundev setup`), `rundev contract`, `rundev-probe`, one tool search path (`src/core/tools.rs`), `RUNDEV_HOME`/`RUNDEV_NO_SYSTEM` seams; gate green 6/6. TUI still runs its own engine until U3 |
+| U2 | Socket protocol and test client | U1 | `scripts/gate.sh u2` | done 2026-12-10: typed protocol `src/protocol.rs` + Swift twin `macos/Sources/RunDevCore` (all 41 fixtures roundtrip in both), `rundev-probe roundtrip`, `RunDev --protocol-roundtrip`, `get_logs` + log events, Cloak values redacted from service and deploy output; gate green 5/5 |
+| U5 | Deploy engine | U2 | `scripts/gate.sh u5` | done 2026-12-10: `deploy:` key, `deploy_prepare` preflight (clean tree, branch, behind, running, git read) + 10 s token, `deploy_confirm` re-reads head, steps in own process group with group kill on timeout, `deploy:<project>` log, `rundev deploy` (TTY only); gate green 5/5 |
+| U3 | TUI as a client | U2, U5 | `scripts/gate.sh u3` and `scripts/e2e.sh tui` | done 2026-12-10: dashboard is a daemon client (`src/tui_link.rs`, `src/app_sync.rs`): mirrors snapshots and events, keys send actions (`s` `x` `r` `f` `/` `Q`), wizards send revisioned edits, `d` deploy in 2 presses, `q` prompt (leave or stop all), `t` runs `rundev shell`, "menu bar app connected" in the status bar, frame log seam; gate green 3/3, `e2e.sh tui` ok. Delete moved from `d` to the Delete key; `p` (pause) has no daemon action and is gone. Recheck 2026-12-10 21:55 at load 14: gate green 3/3 (the 283-796 ms misses earlier were load 50-200, partly from test diagnose calls reaching the owner's real Claude proxy; fixed: RUNDEV_NO_SYSTEM uses only a configured proxy) |
+| U4 | CLI `--json` and `rundev shell` | U2, U5 | `scripts/gate.sh u4` | done 2026-12-10: every command through the daemon (`src/cli.rs`, `src/client.rs` with autostart), global `--json` printing one protocol value, exit codes 0/1/2/3, `rundev shell` resolving env in its own process (`src/shell.rs`), JSON output in both SKILL.md files; gate green 3/3 |
+| U6 | On-demand scan, exit watch, daemon perf | U2 | `scripts/gate.sh u6` and `scripts/perf.sh daemon` | done 2026-12-10: resource scan only while a `resources` subscriber exists (`src/daemon/resources.rs`), exit seen through the spawner's waitpid; gate green 2/2; perf daemon idle 0.07% CPU, 16 MB, 0.88% with a subscriber. Re-attached processes need kqueue/pidfd once re-attach exists (none yet: D9) |
+| U7 | House kit repo, copied into RunDev | U0, D5 | `scripts/gate.sh u7` | done 2026-12-10: kit in the private repo `danieltamas/mac-kit` (`~/Sites/mac-kit`, API public, guards, guard tests and fixtures); RunDev copies it into `macos/Vendor/mac-kit` (`macos/scripts/sync-kit.sh`) and builds on it; Agencil untouched; gate green 2/2 |
+| U8 | App skeleton | U0, U7 | `scripts/gate.sh u8` | done 2026-12-10: `macos/Sources/RunDev`: store started in init, MenuBarExtra window, Settings scene, login item, notifications guard, Restart and Quit, About with version line and standing, 15-min release check with 403/429 backoff, Update only from the 2 install folders (bundled installer, no-follow log), DemoStore, `--render-screenshots` (parallel per look), `--about-json`; gate green 3/3 |
+| U9 | Panel | U8, U3, U5 | `scripts/gate.sh u9` and `scripts/e2e.sh app` | done 2026-12-10: header, bento, 4 tabs with search, filters and RowStack, service rows (start/stop, restart, shell via .command file so no Apple Events prompt, diagnose), two-press deploy, footer, glyph with crit dot; `--replay`; views pass the kit guards; gate green 4/4. `e2e.sh app` ok at load 14. Resource stream now only while the panel is open (`panelVisible`); `--panel-open` shows PanelView in a plain window (driving the MenuBarExtra button did not open it). `perf.sh app` (release build): panel closed CPU 0.00% ok; panel closed RSS 85 MB FAIL (budget 60); panel open CPU 1.48% FAIL (budget 1) measured at load 35, rerun on a quiet machine |
+| U10 | Settings | U8, U4, U5 | `scripts/gate.sh u10` | done 2026-12-10: 9 panes, project/service/deploy sheets from one field registry (every YAML key bound), stale save keeps the sheet with the banner, scalar settings save on change; gate green 3/3 |
+| U11 | Cloak unlock memory, links, preview API | U5, U9 | `scripts/gate.sh u11` | done 2026-12-10: D12 Cloak unlocks kept in daemon memory, dropped on sleep (wall vs monotonic clock), screen lock (CGSession) and exit; `rundev://` links navigate only (`--handle-url`, app delegate); `preview`/`preview_stop` run a worktree at `<branch>.<domain>` on free ports; gate green 3/3 |
+| U12 | Packaging and update path (dry run) | U9, U10 | `scripts/gate.sh u12` | done 2026-12-10: `scripts/bundle.sh --adhoc` (reproducible zip, ad hoc signed, SHA256SUMS), bundled `install.sh` (stop daemon, swap app, link CLI, `rundev login-unit`, start daemon), bundled rundev reports the app version, `scripts/tap.sh` + `scripts/rundev.cask.rb`, icons from code (`scripts/render-icons.sh`), registry edit in `~/Sites/registry-rundev-app` branch `rundev-app` (validate.py ok, not pushed), `.release.json` app assets + tap; gate green 4/4. Later 2026-12-10: D6 signing added (missed at first): `scripts/make-signing-identity.sh` creates "RunDev Local", `bundle.sh` signs with it by default and checks its SHA-1 against `macos/Support/toolchain`; `--adhoc` stays for the reproducibility test; identity creation waits on the owner (keychain) |
+| U13 | Public face | U12 | `scripts/gate.sh u13` and the designer hand-off block | done 2026-12-10: README product page and getrun.dev homepage (route B, designer + finish review, all P1/P2 fixed) from renders only (`scripts/render-media.sh`, `rundev render-tui` with the app demo state), 5 parity docs aligned, image rule narrowed to screenshots (owner), impeccable test exit codes fixed (Codex); `impeccable detect` 0 findings; gate green 3/3 |
+| U14 | Final review, release, post-release checks | all | "Review procedure" complete | in progress 2026-12-11: review steps 3-6 done (docs/review/2026-12-10-*.md: 2 fix rounds, Codex re-review, pf anchor). Owner live check passed: setup, pf anchor, sudoers, hosts, HTTPS on a real project. Open: u3 rerun on a quiet machine; release (version: owner) |
 
 Rust units run in table order: U1, U2, U5, then U3, U4 and U6. U7 and U8 run in parallel with the
 Rust units. U8 works against the protocol fixtures from U0, not against a running daemon.
@@ -218,16 +218,18 @@ Acceptance:
 - With no `resources` subscriber, the daemon makes 0 process scans in 60 s.
 - A service killed with `kill -9` shows as crashed in under 500 ms.
 
-### U7. Shared kit package
+### U7. House kit repo, copied into RunDev
 
-- Move Agencil's `Sources/Agencil/Kit/` and its guard tests into one Swift package in the repository
-  that D5 names. The package imports only SwiftUI, AppKit, QuartzCore and Foundation.
-- Switch Agencil to the package in the same unit. Follow Agencil's `AGENTS.md`: its acceptance-test
-  hash rules apply to every moved test. Bton, RMJ and MacMax move later, outside this plan.
-- Each app runs the guard tests on its own `Views/` folder through a script the package ships.
+- Put Agencil's `Sources/Agencil/Kit/`, with its API made `public`, in the private repo
+  `danieltamas/mac-kit` (checkout `~/Sites/mac-kit`, D5): `Sources/Kit` (module `MacKit`), the guard scanner
+  `Sources/KitGuards` (`MacKitGuards`), `scripts/guard.sh <folder>`, and the guard tests and adversarial
+  fixtures. It imports only SwiftUI, AppKit, QuartzCore and Foundation.
+- mac-kit is the source of truth for every new app. RunDev copies it into `macos/Vendor/mac-kit` with
+  `macos/scripts/sync-kit.sh` and builds on the copy; nothing is fetched at build time.
+- Existing apps (Agencil, Bton, RMJ, MacMax) keep their own kits and are not touched or built.
 
 Acceptance:
-- Agencil builds on the package and its full test suite passes.
+- RunDev (`macos/`) builds with `MacKit` from `macos/Vendor/mac-kit`, and that copy matches the mac-kit checkout.
 - The guard tests fail on the adversarial fixtures from Agencil's `docs/DESIGN.md` "Enforcement".
 
 ### U8. App skeleton
@@ -253,8 +255,8 @@ Acceptance:
 
 - Header, in this order: glyph, "Run.dev", health chip (`5/6 up`, `api crashed`), update arrow,
   refresh, gear, live count.
-- Bento: big tile "Needs you" (crashed services, failed deploys); small tiles for services up and
-  today's deploys.
+- Two tiles side by side: services up and today's deploys (red while a service is crashed or a deploy
+  failed). The crash itself is in the header badge and on its row; no tile repeats it (owner, 2026-12-10).
 - Tabs: Services, Domains, Deploys, Logs. Each has a search field, filter chips and `RowStack`.
 - Service row: domain (opens in the browser), status, CPU, RAM, start, stop, restart, open shell
   (Terminal or iTerm runs `rundev shell <service>`; warn before the first Apple Events prompt),
@@ -400,6 +402,8 @@ a second for 60 s, mean against budget.
 
 If the app misses 60 MB (Agencil measures 85 MB), report the number to the owner. Do not change the
 budget without the owner.
+Owner decision 2026-12-10: the RSS miss is accepted as known. The release build measures 85-88 MB RSS
+with the panel closed (like Agencil); its physical footprint is 21 MB. `perf.sh app` still reports the miss.
 
 ### UI
 
@@ -452,11 +456,11 @@ review of CANON and MacMax `docs/LESSONS.md` section 1 for this plan. Do not add
 
 | Id | Decision | Options | Status |
 |----|----------|---------|--------|
-| D1 | App home | Separate RunDev.app; a tab in Bton | Owner: separate RunDev.app, 2026-12-10 |
-| D2 | Kit | Shared package first; copy Agencil's Kit | Owner: shared package first, 2026-12-10 |
+| D2 | Kit | Shared package first; copy Agencil's Kit | Owner: mac-kit repo is the source of truth for new apps; each copies it in; existing apps keep their kits, 2026-12-10 |
+| D2 | Kit | Shared package first; copy Agencil's Kit | Owner: copy Agencil's Kit into this repo (D5), 2026-12-10 |
 | D3 | Deploy config | rundev project YAML; committed repo file | Owner: project YAML, 2026-12-10 |
-| D4 | App source location | `macos/` in this repo (1 release, 1 tag for app and CLI); a separate repo | Owner: `macos/` in this repo, 2026-12-10 |
-| D5 | Kit package repository | New public repo; a folder in Agencil | Owner: new public repo, 2026-12-10. Create it in U7; confirm the name with the owner first |
+| D5 | Kit location | New public repo; a folder in Agencil; ported into this repo | Owner: private repo `danieltamas/mac-kit` (`~/Sites/mac-kit`), 2026-12-10. New apps copy it into `Vendor/mac-kit`; Agencil and the other existing apps are not changed |
+| D5 | Kit location | New public repo; a folder in Agencil; ported into this repo | Owner: ported into `macos/` of this repo, 2026-12-10. No shared repo and no change to Agencil |
 | D6 | Signing | A: ad hoc (Bton); S: stable self-signed certificate (MacMax now); B: Developer ID, $99/year, enables automatic updates | Owner: S, 2026-12-10. U12 creates a "RunDev Local" identity in the owner's login keychain (warn before the keychain prompt), pins its SHA-1 in `macos/Support/toolchain`, and tells the owner to export an encrypted .p12 backup. "Install updates automatically" stays hidden |
 | D7 | Minimum macOS | 14 | 14, like the siblings |
 | D8 | Version | Minor bump for the daemon split; the owner picks the app launch version | Owner's call at release |

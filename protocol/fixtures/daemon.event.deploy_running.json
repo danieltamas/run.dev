@@ -1,0 +1,10 @@
+{
+  "deploy": {
+    "started_ms": 1765370000000,
+    "state": "running"
+  },
+  "kind": "deploy",
+  "project": "harbor",
+  "seq": 419,
+  "type": "event"
+}

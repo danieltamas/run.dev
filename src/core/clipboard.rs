@@ -26,6 +26,13 @@ use std::process::{Command, Stdio};
 /// On success returns the name of the mechanism used (for diagnostics); on
 /// failure returns a message describing what to install.
 pub fn copy_to_clipboard(text: &str) -> Result<&'static str, String> {
+    // Tests and sandboxes must not touch the user's clipboard: write a file instead.
+    if crate::core::config::no_system() {
+        let path = crate::core::config::config_dir().join("clipboard.txt");
+        return std::fs::write(&path, text)
+            .map(|()| "file")
+            .map_err(|e| format!("{}: {e}", path.display()));
+    }
     // Ordered list of (binary, args) to try for this platform.
     #[cfg(target_os = "macos")]
     let candidates: &[(&str, &[&str])] = &[("pbcopy", &[])];
@@ -53,7 +60,10 @@ pub fn copy_to_clipboard(text: &str) -> Result<&'static str, String> {
     if missing.is_empty() {
         Err("no clipboard tool available".to_string())
     } else {
-        Err(format!("no clipboard tool found (install {})", missing.join(" or ")))
+        Err(format!(
+            "no clipboard tool found (install {})",
+            missing.join(" or ")
+        ))
     }
 }
 
@@ -107,8 +117,7 @@ fn emit_osc52(text: &str) -> std::io::Result<()> {
 /// Minimal standard base64 encoder (RFC 4648). Inlined to avoid a dependency for
 /// the single place we need it (OSC 52 payloads).
 fn base64_encode(input: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     // 4 output chars per 3 input bytes, rounded up.
     let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
     for chunk in input.chunks(3) {
@@ -118,8 +127,16 @@ fn base64_encode(input: &[u8]) -> String {
         let n = (b0 << 16) | (b1 << 8) | b2;
         out.push(ALPHABET[((n >> 18) & 63) as usize] as char);
         out.push(ALPHABET[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 { ALPHABET[((n >> 6) & 63) as usize] as char } else { '=' });
-        out.push(if chunk.len() > 2 { ALPHABET[(n & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            ALPHABET[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[(n & 63) as usize] as char
+        } else {
+            '='
+        });
     }
     out
 }

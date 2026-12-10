@@ -1,0 +1,62 @@
+[
+  {
+    "antipattern": "cramped-padding",
+    "snippet": "<div> \"mode-toggle\": children flush against border on top/bottom (no inset)"
+  },
+  {
+    "antipattern": "dark-glow",
+    "snippet": "Zero-offset box-shadow glow (#56d4dd)"
+  },
+  {
+    "antipattern": "em-dash-overuse",
+    "snippet": "22 em-dashes in body text"
+  },
+  {
+    "antipattern": "gradient-text",
+    "snippet": "background-clip: text + gradient"
+  },
+  {
+    "antipattern": "low-contrast",
+    "snippet": "1.5:1 (need 4.5:1) \u2014 text #303030 on #0a0a0a"
+  },
+  {
+    "antipattern": "low-contrast",
+    "snippet": "2.3:1 (need 4.5:1) \u2014 text #555555 on #1a1a1a"
+  },
+  {
+    "antipattern": "low-contrast",
+    "snippet": "2.7:1 (need 4.5:1) \u2014 text #555555 on #0a0a0a (and 2 more)"
+  },
+  {
+    "antipattern": "low-contrast",
+    "snippet": "4.2:1 (need 4.5:1) \u2014 text #777777 on #121212 (and 3 more)"
+  },
+  {
+    "antipattern": "low-contrast",
+    "snippet": "4.3:1 (need 4.5:1) \u2014 text #777777 on #0c0e12 (gradient on section#ai)"
+  },
+  {
+    "antipattern": "low-contrast",
+    "snippet": "4.3:1 (need 4.5:1) \u2014 text #777777 on #0d0d0d (gradient on section.pain)"
+  },
+  {
+    "antipattern": "low-contrast",
+    "snippet": "4.4:1 (need 4.5:1) \u2014 text #777777 on #0a0a0a"
+  },
+  {
+    "antipattern": "repeating-stripes-gradient",
+    "snippet": "repeating-gradient decorative stripes"
+  },
+  {
+    "antipattern": "undersized-ui-text",
+    "snippet": "10px functional text \"LIVE\" (below 11px floor)"
+  },
+  {
+    "antipattern": "undersized-ui-text",
+    "snippet": "9px functional text \"normal\" (below 11px floor)"
+  },
+  {
+    "antipattern": "undersized-ui-text",
+    "snippet": "9px functional text \"unhinged\" (below 11px floor)"
+  }
+]

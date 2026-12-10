@@ -17,13 +17,16 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::BufReader;
 use tokio::sync::Mutex;
 
 use crate::core::config::state_path;
 use crate::core::preload::{ensure_node_preload, is_direct_node_command};
 
 const MAX_LOG_LINES: usize = 1000;
+
+/// `cloak export` runs since start; reported by the daemon's `get_stats` test seam.
+pub static CLOAK_EXPORTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ProcessStatus {
@@ -77,6 +80,20 @@ pub struct ManagedProcess {
     pub net_out: u64,
     /// Set by crash handler when EADDRINUSE is detected; app loop should respawn.
     pub needs_respawn: bool,
+    /// Cloak values this service runs with. Every output line has them replaced before it is
+    /// stored or sent anywhere, so a service that prints a secret never leaks it.
+    pub secrets: Vec<String>,
+    /// When set (by the daemon), every output line also goes here for streaming and `get_logs`.
+    pub log_sink: Option<tokio::sync::mpsc::Sender<LogLine>>,
+}
+
+/// One output line of a service, already redacted.
+#[derive(Debug, Clone)]
+pub struct LogLine {
+    pub process_id: String,
+    pub ts_ms: u64,
+    pub stream: &'static str,
+    pub text: String,
 }
 
 impl ManagedProcess {
@@ -106,10 +123,25 @@ impl ManagedProcess {
             net_in: 0,
             net_out: 0,
             needs_respawn: false,
+            secrets: vec![],
+            log_sink: None,
+        }
+    }
+
+    fn redact(&self, line: String) -> String {
+        crate::core::text::redact(&line, &self.secrets)
+    }
+
+    fn send_to_sink(&self, stream: &'static str, line: &str) {
+        if let Some(sink) = &self.log_sink {
+            let ts_ms = Utc::now().timestamp_millis().max(0) as u64;
+            let _ = sink.try_send(LogLine { process_id: self.id.clone(), ts_ms, stream, text: line.to_string() });
         }
     }
 
     pub fn push_stderr(&mut self, line: String) {
+        let line = self.redact(line);
+        self.send_to_sink("stderr", &line);
         // Auto-detect port from output when no port is configured yet.
         // Once port is found (non-zero), this stops naturally.
         if self.port == 0 {
@@ -129,6 +161,8 @@ impl ManagedProcess {
     }
 
     pub fn push_stdout(&mut self, line: String) {
+        let line = self.redact(line);
+        self.send_to_sink("stdout", &line);
         if self.port == 0 {
             if let Some(p) = detect_port_in_line(&line) {
                 self.port = p;
@@ -244,16 +278,21 @@ pub async fn spawn_process(proc: SharedProcess) -> Result<()> {
         p.status = ProcessStatus::Starting;
     }
 
-    // Local dev services talk to themselves over HTTPS with mkcert certs.
-    // Node.js doesn't trust the mkcert CA by default, causing server-to-server
-    // requests (e.g. nuxt-auth session checks) to fail with "Failed to fetch".
+    // Local dev services talk to themselves over HTTPS with mkcert certs. Node.js trusts the mkcert CA only
+    // when told to; verification stays on for every other host (security review S6, no TLS-off default).
     let mut full_env = env.clone();
-    full_env.entry("NODE_TLS_REJECT_UNAUTHORIZED".to_string())
-        .or_insert_with(|| "0".to_string());
+    if let Some(ca) = crate::core::ssl::mkcert_ca_file() {
+        full_env.entry("NODE_EXTRA_CA_CERTS".to_string())
+            .or_insert_with(|| ca.display().to_string());
+    }
 
-    // Cloak failure is tolerated here: .env values are already loaded and a
-    // background service has no terminal to report to.
-    let inject_env = resolve_service_env(&working_dir, &env).unwrap_or_else(|(vars, _)| vars);
+    let (inject_env, secrets, cloak_error) = resolve_service_env_with_secrets(&working_dir, &env);
+    if let Some(error) = cloak_error {
+        // Fail closed (review C16/S10): a protected service never starts with fallback credentials.
+        proc.lock().await.status = ProcessStatus::Stopped;
+        anyhow::bail!("Cloak values not loaded, the service was not started: {error}");
+    }
+    proc.lock().await.secrets = secrets;
 
     // Always inject into process env — this covers Bun, Go, Python, Rust,
     // and any runtime that respects process env over .env files.
@@ -264,14 +303,15 @@ pub async fn spawn_process(proc: SharedProcess) -> Result<()> {
     // For Node.js processes (not Bun), install a preload script that intercepts
     // .env file reads for frameworks that override process.env from disk.
     if is_direct_node_command(&cmd) && !inject_env.is_empty() {
-        let preload_path = ensure_node_preload();
-        // Write to a space-free path to avoid NODE_OPTIONS parsing issues
-        let safe_path = std::env::temp_dir().join("rundev-node-preload.js");
-        let _ = std::fs::copy(&preload_path, &safe_path);
+        // The preload lives only in the private config dir, never a shared temp path another user could plant
+        // (security review S1). NODE_OPTIONS takes a double-quoted path, so the space in
+        // "Application Support" needs no copy.
+        let preload_path = ensure_node_preload()?;
         if let Ok(env_json) = serde_json::to_string(&inject_env) {
             full_env.insert("__RUNDEV_ENV".to_string(), env_json);
             let existing = full_env.get("NODE_OPTIONS").cloned().unwrap_or_default();
-            let new_opts = format!("--require {} {}", safe_path.display(), existing);
+            let quoted = preload_path.display().to_string().replace('\\', "\\\\").replace('"', "\\\"");
+            let new_opts = format!("--require \"{quoted}\" {existing}");
             full_env.insert("NODE_OPTIONS".to_string(), new_opts.trim().to_string());
         }
     }
@@ -289,7 +329,10 @@ pub async fn spawn_process(proc: SharedProcess) -> Result<()> {
     } else {
         ""
     };
-    let wrapped_cmd = format!("{}exec {}", rc_source, cmd);
+    // A launchd daemon inherits a bare PATH; give the service, and its command's first word,
+    // the one tool search path.
+    full_env.entry("PATH".to_string()).or_insert_with(crate::core::tools::search_path);
+    let wrapped_cmd = format!("{}exec {}", rc_source, crate::core::tools::resolve_command(&cmd));
     let mut child = tokio::process::Command::new(&shell)
         .args(["-l", "-c", &wrapped_cmd])
         .current_dir(&working_dir)
@@ -321,8 +364,8 @@ pub async fn spawn_process(proc: SharedProcess) -> Result<()> {
     if let Some(stdout) = child.stdout.take() {
         let proc_clone = proc.clone();
         tokio::spawn(async move {
-            let mut reader = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
+            let mut reader = BufReader::new(stdout);
+            while let Ok(Some(line)) = next_capped_line(&mut reader).await {
                 proc_clone.lock().await.push_stdout(line);
             }
         });
@@ -332,8 +375,8 @@ pub async fn spawn_process(proc: SharedProcess) -> Result<()> {
     if let Some(stderr) = child.stderr.take() {
         let proc_clone = proc.clone();
         tokio::spawn(async move {
-            let mut reader = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
+            let mut reader = BufReader::new(stderr);
+            while let Ok(Some(line)) = next_capped_line(&mut reader).await {
                 proc_clone.lock().await.push_stderr(line);
             }
         });
@@ -377,6 +420,35 @@ pub async fn spawn_process(proc: SharedProcess) -> Result<()> {
     Ok(())
 }
 
+/// Last `n` lines of a process's combined log, ANSI-stripped, for AI context.
+pub fn recent_log_tail(p: &ManagedProcess, n: usize) -> String {
+    let total = p.combined_log.len();
+    let start = total.saturating_sub(n);
+    p.combined_log
+        .iter()
+        .skip(start)
+        .map(|l| crate::core::text::strip_ansi(l))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Wrap a command with `nvm use <version>` if a node_version is specified.
+/// The resulting command runs through bash so nvm is available.
+pub fn wrap_command_with_nvm(command: &str, node_version: &Option<String>) -> String {
+    match node_version {
+        Some(version) if !version.is_empty() => {
+            // Source nvm and switch to the requested version before running the command.
+            // NVM_DIR is typically ~/.nvm; fall back to the standard location.
+            format!(
+                "bash -c 'export NVM_DIR=\"${{NVM_DIR:-$HOME/.nvm}}\"; [ -s \"$NVM_DIR/nvm.sh\" ] && . \"$NVM_DIR/nvm.sh\"; nvm use {} && {}'",
+                version,
+                command.replace('\'', "'\\''"),
+            )
+        }
+        _ => command.to_string(),
+    }
+}
+
 pub async fn stop_process(proc: SharedProcess) -> Result<()> {
     let (pid, port, id) = {
         let mut p = proc.lock().await;
@@ -399,36 +471,6 @@ pub async fn stop_process(proc: SharedProcess) -> Result<()> {
     }
 
     Ok(())
-}
-
-pub async fn restart_process(proc: SharedProcess) -> Result<()> {
-    let (pid, port) = {
-        let mut p = proc.lock().await;
-        p.status = ProcessStatus::Restarting;
-        (p.pid, p.port)
-    };
-
-    if let Some(pid) = pid {
-        kill_pid(pid).await;
-    }
-
-    // Also kill anything still holding the port (child processes that survived SIGTERM)
-    if port > 0 {
-        kill_port(port).await;
-    }
-
-    tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-
-    {
-        let mut p = proc.lock().await;
-        p.status = ProcessStatus::Starting;
-        p.pid = None;
-        p.port = 0; // Reset — will be re-detected from stdout/stderr
-        p.combined_log.clear();
-        p.last_stderr.clear();
-    }
-
-    spawn_process(proc).await
 }
 
 /// Stop a managed service **and its entire descendant tree**.
@@ -571,24 +613,44 @@ pub fn load_state() -> RunState {
         .unwrap_or_default()
 }
 
-fn save_state(state: &RunState) {
+/// Serializes every read-modify-write of state.json: concurrent starts must not lose each other's PIDs (review C12).
+static STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Staged file plus rename, so an interrupted write never leaves state.json unreadable.
+pub fn save_state(state: &RunState) {
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    write_state(state);
+}
+
+fn write_state(state: &RunState) {
     let path = state_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    let Some(parent) = path.parent() else { return };
+    let _ = std::fs::create_dir_all(parent);
+    let staged = parent.join(format!(".state.json.{}.tmp", std::process::id()));
+    if std::fs::write(&staged, serde_json::to_string_pretty(state).unwrap_or_default()).is_ok()
+        && std::fs::rename(&staged, &path).is_err()
+    {
+        let _ = std::fs::remove_file(&staged);
     }
-    let _ = std::fs::write(&path, serde_json::to_string_pretty(state).unwrap_or_default());
+}
+
+fn update_state(change: impl FnOnce(&mut RunState)) {
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut state = load_state();
+    change(&mut state);
+    write_state(&state);
 }
 
 fn persist_pid(id: &str, pid: u32, _port: u16) {
-    let mut state = load_state();
-    state.pids.insert(id.to_string(), pid);
-    save_state(&state);
+    update_state(|state| {
+        state.pids.insert(id.to_string(), pid);
+    });
 }
 
 fn remove_pid(id: &str) {
-    let mut state = load_state();
-    state.pids.remove(id);
-    save_state(&state);
+    update_state(|state| {
+        state.pids.remove(id);
+    });
 }
 
 /// Extract the port number from an EADDRINUSE error message.
@@ -690,19 +752,57 @@ fn load_dotenv(dir: &std::path::Path) -> HashMap<String, String> {
 ///   3. Cloak vault secrets (when a `.cloak` marker is found above the directory)
 /// On a Cloak failure the dotenv + YAML vars are returned with the error so the
 /// caller can decide whether to surface it.
-pub fn resolve_service_env(
+/// Returns the merged env, the Cloak values on their own (so output can be redacted), and the
+/// Cloak error, if any, next to the dotenv + YAML vars.
+pub fn resolve_service_env_with_secrets(
     working_dir: &std::path::Path,
     config_env: &HashMap<String, String>,
-) -> std::result::Result<HashMap<String, String>, (HashMap<String, String>, anyhow::Error)> {
-    let mut vars = load_dotenv(working_dir);
+) -> (HashMap<String, String>, Vec<String>, Option<anyhow::Error>) {
+    let dotenv = load_dotenv(working_dir);
+    // .env values that look like secrets are redacted from output too (review C3), not only Cloak values.
+    let mut secrets: Vec<String> =
+        dotenv.iter().filter(|(k, v)| crate::core::text::looks_secret(k, v)).map(|(_, v)| v.clone()).collect();
+    let mut vars = dotenv;
     vars.extend(config_env.clone());
-    if let Some(cloak_dir) = find_cloak_root(working_dir) {
-        match cloak_export(&cloak_dir) {
-            Ok(cloak_vars) => vars.extend(cloak_vars),
-            Err(e) => return Err((vars, e)),
+    let Some(cloak_dir) = find_cloak_root(working_dir) else { return (vars, secrets, None) };
+    match cloak_values(&cloak_dir) {
+        Ok(cloak_vars) => {
+            secrets.extend(cloak_vars.values().cloned());
+            vars.extend(cloak_vars);
+            (vars, secrets, None)
+        }
+        Err(e) => (vars, secrets, Some(e)),
+    }
+}
+
+
+/// The next output line, at most `text::MAX_LINE_BYTES` of it: the rest of a longer line is read and dropped, so a
+/// process that never writes a newline cannot grow the daemon's memory (security review S16). `None` at the end.
+pub async fn next_capped_line<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R) -> std::io::Result<Option<String>> {
+    use tokio::io::AsyncBufReadExt;
+    let mut kept: Vec<u8> = Vec::new();
+    let mut read_any = false;
+    loop {
+        let chunk = reader.fill_buf().await?;
+        if chunk.is_empty() {
+            return Ok(read_any.then(|| String::from_utf8_lossy(&kept).into_owned()));
+        }
+        read_any = true;
+        let (part, done) = match chunk.iter().position(|b| *b == b'\n') {
+            Some(i) => (&chunk[..i], Some(i + 1)),
+            None => (chunk, None),
+        };
+        let room = crate::core::text::MAX_LINE_BYTES.saturating_sub(kept.len());
+        kept.extend_from_slice(&part[..part.len().min(room)]);
+        let used = done.unwrap_or(chunk.len());
+        reader.consume(used);
+        if done.is_some() {
+            if kept.last() == Some(&b'\r') {
+                kept.pop();
+            }
+            return Ok(Some(String::from_utf8_lossy(&kept).into_owned()));
         }
     }
-    Ok(vars)
 }
 
 /// Walk up from `start` to find the nearest directory containing a `.cloak` marker.
@@ -718,11 +818,58 @@ fn find_cloak_root(start: &std::path::Path) -> Option<PathBuf> {
     }
 }
 
+/// Cloak values remembered by vault folder while D12 (`remember_cloak_unlock`) is on. Memory only: never
+/// written, never sent; dropped on sleep, screen lock and daemon exit (`forget_cloak_unlocks`).
+static CLOAK_UNLOCKS: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, HashMap<String, String>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Bumped by every forget: an export that started before a forget must not refill the cache after it
+/// (security review S11).
+static CLOAK_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Set by the session watcher. While the screen is locked or its state is unknown, nothing is remembered.
+pub static SCREEN_LOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Drop every remembered Cloak unlock: the next start asks the vault (and Touch ID) again.
+pub fn forget_cloak_unlocks() {
+    if let Ok(mut unlocks) = CLOAK_UNLOCKS.lock() {
+        CLOAK_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        unlocks.clear();
+    }
+}
+
+/// The vault's values for `dir`: remembered ones when D12 is on, else a fresh `cloak export`.
+fn cloak_values(dir: &std::path::Path) -> Result<HashMap<String, String>> {
+    let remember = crate::core::config::load_global_config().remember_cloak_unlock
+        && !SCREEN_LOCKED.load(std::sync::atomic::Ordering::SeqCst);
+    if !remember {
+        forget_cloak_unlocks();
+        return cloak_export(dir);
+    }
+    if let Some(values) = CLOAK_UNLOCKS.lock().ok().and_then(|unlocks| unlocks.get(dir).cloned()) {
+        return Ok(values);
+    }
+    let generation = CLOAK_GENERATION.load(std::sync::atomic::Ordering::SeqCst);
+    let values = cloak_export(dir)?;
+    let mut unlocks = CLOAK_UNLOCKS.lock().map_err(|_| anyhow::anyhow!("the Cloak unlock cache is unusable"))?;
+    // The Mac slept or locked while the vault was asked: these values belong to a session that has ended, so they
+    // are neither kept nor used (security review S11). The start fails closed and can be retried.
+    if CLOAK_GENERATION.load(std::sync::atomic::Ordering::SeqCst) != generation
+        || SCREEN_LOCKED.load(std::sync::atomic::Ordering::SeqCst)
+    {
+        anyhow::bail!("the Mac locked or slept while Cloak was unlocking; start again");
+    }
+    unlocks.insert(dir.to_path_buf(), values.clone());
+    Ok(values)
+}
+
 /// Call `cloak export` in the given directory and parse the JSON output.
 /// Returns the decrypted env vars as a HashMap.
 /// Requires the `cloak` binary to be in PATH and the user to authenticate.
 fn cloak_export(working_dir: &std::path::Path) -> Result<HashMap<String, String>> {
-    let output = std::process::Command::new("cloak")
+    let cloak = crate::core::tools::resolve("cloak")
+        .ok_or_else(|| anyhow::anyhow!("`cloak` is not installed on the tool search path"))?;
+    CLOAK_EXPORTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let output = std::process::Command::new(cloak)
         .arg("export")
         .current_dir(working_dir)
         .stdin(std::process::Stdio::null())
@@ -1018,7 +1165,8 @@ mod tests {
         let config: HashMap<String, String> = [("B".to_string(), "from-yaml".to_string())].into();
 
         // No .cloak above the temp dir, so this is the dotenv + YAML path only.
-        let vars = resolve_service_env(&dir, &config).unwrap();
+        let (vars, _, error) = resolve_service_env_with_secrets(&dir, &config);
+        assert!(error.is_none());
         assert_eq!(vars.get("A").map(String::as_str), Some("1"));
         assert_eq!(vars.get("B").map(String::as_str), Some("from-yaml"));
         std::fs::remove_dir_all(&dir).ok();

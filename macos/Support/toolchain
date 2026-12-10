@@ -1,0 +1,5 @@
+# The certificate every release is signed with (SHA-1, as codesign's designated requirement names it): the
+# self-signed "RunDev Local" identity in the owner's keychain (scripts/make-signing-identity.sh, D6). macOS ties
+# privacy grants to it, so they outlive updates. A different certificate means every user grants again: never
+# change it casually. "CSSMERR_TP_NOT_TRUSTED" from `security find-identity` is expected for a self-signed one.
+signing-certificate 280BD90ECB145E5D883FBBF7338908458060DF92
