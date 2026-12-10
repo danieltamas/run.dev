@@ -7,7 +7,7 @@
 //! # Author
 //! Daniel Tamas <hello@danieltamas.com>
 
-use sysinfo::{Pid, ProcessesToUpdate, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use crate::core::process::SharedProcess;
 
@@ -36,7 +36,7 @@ impl ResourceMonitor {
         // This is slightly more expensive than refreshing specific PIDs, but
         // it's the only way to find child processes (yarn→node, sh→node, etc.)
         // whose CPU/memory we need to sum up.
-        self.system.refresh_processes(ProcessesToUpdate::All);
+        self.refresh();
 
         for (i, proc) in processes.iter().enumerate() {
             if let Some((_, root_pid)) = pids.iter().find(|(idx, _)| *idx == i) {
@@ -51,6 +51,15 @@ impl ResourceMonitor {
                 p.memory_bytes = 0;
             }
         }
+    }
+
+    /// Only CPU and memory: the default kind also reads disk usage and exe
+    /// paths for every process on the machine. Parent links are always kept.
+    fn refresh(&mut self) {
+        self.system.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            ProcessRefreshKind::new().with_cpu().with_memory(),
+        );
     }
 
     /// Sum cpu_usage and memory for a process and all its descendants.
@@ -95,6 +104,34 @@ pub fn format_cpu(cpu: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The narrowed refresh must still fill parent links, or the tree sum
+    /// silently drops children (sh -> sleep stands in for npm -> node).
+    #[test]
+    fn process_tree_includes_children_after_narrow_refresh() {
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "sleep 5 & wait"])
+            .spawn()
+            .expect("spawn sh");
+        let root = Pid::from(child.id() as usize);
+
+        // Poll until sh has forked `sleep`, so a slow scheduler cannot fail the test.
+        let mut monitor = ResourceMonitor::new();
+        for _ in 0..100 {
+            monitor.refresh();
+            if monitor.system.processes().values().any(|p| p.parent() == Some(root)) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let leader_mem = monitor.system.process(root).map(|p| p.memory()).unwrap_or(0);
+        let (_, tree_mem) = monitor.sum_process_tree(root);
+        let _ = child.kill();
+        let _ = child.wait();
+
+        assert!(leader_mem > 0, "leader memory missing");
+        assert!(tree_mem > leader_mem, "child sleep not summed into tree");
+    }
 
     #[test]
     fn format_bytes_kilobytes() {

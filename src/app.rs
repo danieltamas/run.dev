@@ -21,7 +21,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
+use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
 use tokio::sync::{mpsc, Mutex};
 use tokio::time::interval;
 
@@ -45,6 +46,14 @@ use crate::core::ssl::ensure_ssl;
 /// we only touch the error bar when it's free and only clear our own message.
 const PROXY_STALE_MSG: &str =
     "port forwarding inactive — re-applying; if this persists, run `rundev setup`";
+
+/// The UI ticks every 100 ms. A gap this long between ticks means the machine
+/// slept or the process was suspended, which can leave the screen corrupted.
+const WAKE_GAP: Duration = Duration::from_secs(2);
+
+fn is_wake_gap(since_last_tick: Duration) -> bool {
+    since_last_tick >= WAKE_GAP
+}
 
 // ── Wizard state machine ───────────────────────────────────────────────────────
 
@@ -495,6 +504,7 @@ pub async fn run_app(
     let mut resource_monitor = ResourceMonitor::new();
     let mut tick = interval(Duration::from_millis(100));
     let mut resource_tick: u8 = 0;
+    let mut last_tick = SystemTime::now();
     let mut events = EventStream::new();
     state.needs_clear = true; // Force full clear on first frame
 
@@ -519,20 +529,33 @@ pub async fn run_app(
             }
         }
 
-        if state.needs_clear {
-            terminal.clear()?;
-            state.needs_clear = false;
-        }
-        terminal.draw(|f| crate::ui::render(f, &mut state))?;
+        // Synchronized update: terminals that support it present the frame
+        // (including a full clear) atomically, so repaints never blink.
+        // The end marker is sent even when drawing fails, or the terminal would
+        // hold back all later output (including the shell after exit).
+        let _ = crossterm::execute!(terminal.backend_mut(), BeginSynchronizedUpdate);
+        let frame = (|| -> std::io::Result<()> {
+            if state.needs_clear {
+                terminal.clear()?;
+                state.needs_clear = false;
+            }
+            terminal.draw(|f| crate::ui::render(f, &mut state))?;
+            Ok(())
+        })();
+        let _ = crossterm::execute!(terminal.backend_mut(), EndSynchronizedUpdate);
+        frame?;
 
         tokio::select! {
             _ = tick.tick() => {
                 resource_tick = resource_tick.wrapping_add(1);
-                // Force a full repaint every ~30s to recover from any terminal corruption
-                // (e.g. after sleep/wake, screen lock, or terminal emulator glitches).
-                if resource_tick % 255 == 0 {
+                // Repaint fully only after sleep/wake or a suspend (the case that
+                // corrupts the screen). A blind periodic clear made the TUI flicker.
+                // Wall clock on purpose: `Instant` stops while macOS sleeps.
+                let now = SystemTime::now();
+                if is_wake_gap(now.duration_since(last_tick).unwrap_or_default()) {
                     state.needs_clear = true;
                 }
+                last_tick = now;
                 if resource_tick % 20 == 0 {
                     let all_shared: Vec<SharedProcess> = state.projects
                         .iter()
@@ -2386,6 +2409,15 @@ fn autocomplete_path(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── full-repaint trigger (no periodic clear, see flicker fix) ────────────
+
+    #[test]
+    fn wake_gap_only_after_sleep_or_suspend() {
+        for (ms, expected) in [(100, false), (500, false), (1_999, false), (2_000, true), (60_000, true)] {
+            assert_eq!(is_wake_gap(Duration::from_millis(ms)), expected, "{ms} ms");
+        }
+    }
 
     // ── recent_log_tail (AI context) ─────────────────────────────────────────
 
