@@ -17,10 +17,6 @@
     },
     {
       "path": "README.md",
-      "regex": "badge/version-([0-9.]+)-blue"
-    },
-    {
-      "path": "README.md",
       "regex": "configured  v([0-9.]+)$"
     },
     {
@@ -44,8 +40,12 @@
       "regex": "\"softwareVersion\": \"([0-9.]+)\""
     },
     {
-      "path": "index.html",
-      "regex": "<span class=\"t-dim\">v([0-9.]+)</span>"
+      "path": "llms.txt",
+      "regex": "^Current version: ([0-9.]+)$"
+    },
+    {
+      "path": "macos/Sources/RunDev/Store/AboutModel.swift",
+      "regex": "as\\? String\\) \\?\\? \"([0-9.]+)\""
     }
   ],
   "test": [

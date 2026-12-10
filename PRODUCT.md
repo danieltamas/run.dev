@@ -49,7 +49,7 @@ services, on pretty HTTPS URLs, without writing config files, and sees at once w
 - Two-press deploys with steps from the project config; deploy logs stream to both clients.
 - Platforms: macOS (arm64, x86_64) and Linux (x86_64, aarch64). No Windows.
 - The menu bar app is macOS 14 or later, signed ad hoc (not notarized) for now.
-- Current version: 0.3.8; the app ships with the next release (number not decided).
+- Current version: 0.4.0, the first release with the app.
 - Open: pricing. The code has a premium tier (auto-restart with backoff); nothing is sold today. Do not show prices.
 
 ## Brand Commitments
