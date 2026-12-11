@@ -17,6 +17,30 @@ enum PanelTab: String, CaseIterable, Identifiable {
     }
 }
 
+/// Prepared log text by line id, filled while the Logs tab draws. Not observed: filling it never triggers a redraw.
+/// Lines trimmed from the store's 500 drop out on the next prune.
+final class LinkCache {
+    private var prepared: [Int: AttributedString] = [:]
+
+    func display(_ line: LogItem) -> AttributedString {
+        if let hit = prepared[line.id] { return hit }
+        let made = LogItem.linked(line.text)
+        prepared[line.id] = made
+        return made
+    }
+
+    /// Keeps only lines at or after the oldest one the store still holds.
+    func prune(keepingFrom oldest: Int) {
+        if prepared.count > 600 { prepared = prepared.filter { $0.key >= oldest } }
+    }
+}
+
+/// A running service's CPU (per mille of one core) and resident memory.
+struct Metric: Equatable {
+    var cpuPermille: Int
+    var rssBytes: Int
+}
+
 /// A Diagnose in flight or answered.
 struct Diagnosis: Equatable {
     enum Outcome: Equatable { case answer(String), failed(String) }
@@ -26,6 +50,7 @@ struct Diagnosis: Equatable {
 
 /// Consecutive log lines from one source, oldest first inside the group.
 struct LogGroup: Identifiable {
+    static let drawnLines = 60
     let source: String
     var lines: [LogItem]
     var id: Int { lines.first?.id ?? 0 }
@@ -90,6 +115,20 @@ struct LogItem: Identifiable, Equatable {
     var tsMs: Int
     var stream: String
     var text: String
+
+    /// The line with every http(s) URL as a link; the rest stays plain text. `LinkCache` calls it once per line,
+    /// and only for lines the Logs tab draws: doing it on arrival cost more than it saved (measured 2026-12-11).
+    static func linked(_ text: String) -> AttributedString {
+        var result = AttributedString(text)
+        guard text.contains("http") else { return result }
+        for match in text.matches(of: /https?:\/\/[^\s'"<>)\]]+/) {
+            guard let url = URL(string: String(match.output)),
+                  let lower = AttributedString.Index(match.range.lowerBound, within: result),
+                  let upper = AttributedString.Index(match.range.upperBound, within: result) else { continue }
+            result[lower..<upper].link = url
+        }
+        return result
+    }
 }
 
 /// The project file as Settings edits it. Every key of the YAML schema has a field here.

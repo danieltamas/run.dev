@@ -1,5 +1,22 @@
 # run.dev release log
 
+## 0.4.5 (2026-12-11)
+
+Less work for the menu bar app while its panel is open.
+
+- Log lines get their links once, when the Logs tab first draws them, and
+  are grouped only when the logs change. A busy service draws its newest 60
+  lines.
+- CPU and memory figures update only their own numbers, not the project
+  headings, counts and menu bar icon around them.
+- The status dots build their animation once and stop pulsing while the
+  panel is closed or Reduce Motion is on.
+- Opening and closing the panel quickly no longer leaves a log or resource
+  stream running.
+- The daemon connection closes its socket only after its last read and write,
+  a stuck write gives up after 5 seconds, and a cancelled request is never
+  sent.
+
 ## 0.4.4 (2026-12-11)
 
 - Update now restarts into the new version by itself. Before, the new copy

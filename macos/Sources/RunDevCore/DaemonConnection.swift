@@ -29,7 +29,10 @@ public final class DaemonConnection: @unchecked Sendable {
     /// Writes are serialised on their own lock, so a slow write never blocks a reply or `close()`.
     private let writeLock = NSLock()
     private var fd: Int32 = -1
+    private var closing = false
     private var used = false
+    /// A write the daemon does not drain within this fails instead of blocking its caller and every later send.
+    static let sendTimeout = timeval(tv_sec: 5, tv_usec: 0)
     private var nextReq = 0
     private var pending: [Int: CheckedContinuation<DaemonMessage, Error>] = [:]
     private var handler: (@Sendable (DaemonMessage) -> Void)?
@@ -72,6 +75,11 @@ public final class DaemonConnection: @unchecked Sendable {
             Darwin.close(socket)
             throw DaemonError("rundev daemon is not running (\(socketPath))")
         }
+        var timeout = Self.sendTimeout
+        setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        // A write after `close()` shut the socket must fail with EPIPE, not raise SIGPIPE and end the app.
+        var on: Int32 = 1
+        setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         lock.withLock {
             fd = socket
             handler = onMessage
@@ -91,14 +99,18 @@ public final class DaemonConnection: @unchecked Sendable {
         }
     }
 
-    /// Shuts the socket: the reader then ends, fails every waiting request and reports the close.
+    /// True until the socket is shut or the daemon closed it.
+    public var isOpen: Bool { lock.withLock { fd >= 0 && !closing } }
+
+    /// Shuts the socket: the reader then ends, fails every waiting request, closes the descriptor and reports the
+    /// close. Only the reader closes the descriptor, after its last read and under the write lock, so its number is
+    /// never reused while an old read or write could still touch it (perf audit 2, #1).
     public func close() {
         let socket = lock.withLock { () -> Int32 in
-            let value = fd
-            fd = -1
-            return value
+            closing = true
+            return fd
         }
-        if socket >= 0 { Darwin.shutdown(socket, SHUT_RDWR); Darwin.close(socket) }
+        if socket >= 0 { Darwin.shutdown(socket, SHUT_RDWR) }
     }
 
     /// Sends a request and waits for the reply that carries its `req`, at most `requestTimeout`.
@@ -116,6 +128,11 @@ public final class DaemonConnection: @unchecked Sendable {
         defer { timeout.cancel() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
+                // A cancel that came before this point found nothing to finish: never send it at all.
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
                 lock.withLock { pending[req] = continuation }
                 do { try send(message) } catch { finish(req, with: .failure(error)) }
             }
@@ -132,9 +149,10 @@ public final class DaemonConnection: @unchecked Sendable {
     private func send(_ message: [String: Any]) throws {
         var data = try JSONSerialization.data(withJSONObject: message, options: [.sortedKeys])
         data.append(0x0A)
-        let socket = lock.withLock { fd }
-        guard socket >= 0 else { throw DaemonError("not connected to the daemon") }
         try writeLock.withLock {
+            // Read under the write lock: the reader closes the descriptor under it too, so it is still ours here.
+            let socket = lock.withLock { closing ? -1 : fd }
+            guard socket >= 0 else { throw DaemonError("not connected to the daemon") }
             try data.withUnsafeBytes { buffer in
                 var offset = 0
                 while offset < buffer.count {
@@ -164,16 +182,19 @@ public final class DaemonConnection: @unchecked Sendable {
             buffer.removeFirst(start)
             if buffer.count > Self.frameLimit { break reading }
         }
-        let (waiting, closed, owned) = lock.withLock { () -> ([CheckedContinuation<DaemonMessage, Error>], (@Sendable () -> Void)?, Bool) in
-            let all = Array(pending.values)
-            pending.removeAll()
-            let owned = fd == socket
-            if owned { fd = -1 }
-            return (all, closedHandler, owned)
+        // The reader owns the descriptor: it closes it once, here, with no write in progress (review C18).
+        let (waiting, closed) = writeLock.withLock { () -> ([CheckedContinuation<DaemonMessage, Error>], (@Sendable () -> Void)?) in
+            let state = lock.withLock { () -> ([CheckedContinuation<DaemonMessage, Error>], (@Sendable () -> Void)?) in
+                let all = Array(pending.values)
+                pending.removeAll()
+                fd = -1
+                closing = true
+                return (all, closedHandler)
+            }
+            Darwin.close(socket)
+            return state
         }
         for continuation in waiting { continuation.resume(throwing: DaemonError("the daemon closed the connection")) }
-        // The reader owns the descriptor it read from: closed once here, unless `close()` already took it (review C18).
-        if owned { Darwin.close(socket) }
         helloSeen.signal() // a connect still waiting for hello fails now, not after its timeout
         closed?()
     }

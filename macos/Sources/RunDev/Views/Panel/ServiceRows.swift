@@ -22,7 +22,7 @@ struct ServiceRow: View {
                 }
                 Spacer(minLength: Space.xs)
                 if service.isUp {
-                    ServiceStats(service: service)
+                    ServiceStats(store: store, service: service)
                 }
                 ActionsMenu(help: "Actions for \(service.name)") {
                     if service.isUp {
@@ -50,13 +50,17 @@ struct ServiceRow: View {
 }
 
 /// CPU, memory and port of a running service, in the room the four action buttons used to take.
+/// Its own view reading `store.metrics`, so a figure change redraws only these three numbers.
 struct ServiceStats: View {
+    let store: AppStore
     let service: ServiceItem
 
     var body: some View {
+        // The demo state carries its figures on the service; a live one gets them from the resources stream.
+        let metric = store.metrics[service.id] ?? Metric(cpuPermille: service.cpuPermille, rssBytes: service.rssBytes)
         HStack(spacing: Space.m) {
-            stat("cpu", Format.cpu(service.cpuPermille))
-            stat("mem", Format.ram(service.rssBytes))
+            stat("cpu", Format.cpu(metric.cpuPermille))
+            stat("mem", Format.ram(metric.rssBytes))
             if service.port > 0 { stat("port", ":\(service.port)") }
         }
         .fixedSize()

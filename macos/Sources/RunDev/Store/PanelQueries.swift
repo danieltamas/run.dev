@@ -53,15 +53,21 @@ extension AppStore {
 
     /// The visible lines, newest first, with each run of lines from one source under one heading: a dev server's
     /// start banner reads as one block, not ten rows that repeat the same source and second.
+    /// Rebuilt only when the logs, the filter, the search or the focus change; a redraw for anything else reuses it.
     var visibleLogGroups: [LogGroup] {
+        let key = "\(logRevision)|\(filter)|\(search)|\(logFocus ?? "")"
+        if let cache = logGroupCache, cache.key == key { return cache.groups }
         var groups: [LogGroup] = []
         for line in visibleLogs {
             if let last = groups.indices.last, groups[last].source == line.source {
-                groups[last].lines.insert(line, at: 0)
+                groups[last].lines.append(line)
             } else {
                 groups.append(LogGroup(source: line.source, lines: [line]))
             }
         }
+        // Lines were collected newest first; each group reads oldest first.
+        for index in groups.indices { groups[index].lines.reverse() }
+        logGroupCache = (key, groups)
         return groups
     }
 

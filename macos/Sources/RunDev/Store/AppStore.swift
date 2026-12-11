@@ -54,6 +54,12 @@ final class AppStore {
     var proxyLine = "Waiting for the rundev daemon"
     var starred = UserDefaults.standard.bool(forKey: "starred")
     var starring = false
+    /// CPU and memory per service id, from the resources stream while the panel is open.
+    var metrics: [String: Metric] = [:]
+    /// Bumped when `logs` changes, so the grouped Logs view is rebuilt only then.
+    private(set) var logRevision = 0
+    @ObservationIgnored var logGroupCache: (key: String, groups: [LogGroup])?
+    @ObservationIgnored let linkCache = LinkCache()
     /// The open diagnosis card: which service, and its answer once it comes.
     var diagnosis: Diagnosis?
     /// Set by a service's Show logs: the Logs tab shows only that source until cleared.
@@ -70,7 +76,9 @@ final class AppStore {
     @ObservationIgnored private let inbox = MessageInbox()
     /// CPU and RAM are streamed only while the panel is open: the daemon scans only for subscribers (U6), and a
     /// closed panel must cost close to nothing (perf.sh app, panel closed).
-    @ObservationIgnored private var panelOpen = false
+    /// Observed: the panel passes it to the kit as `panelVisible`, so pulsing dots stop while it is closed.
+    private(set) var panelOpen = false
+    @ObservationIgnored private var reconcile: Task<Void, Never>?
     @ObservationIgnored private var lastSeq = 0
     @ObservationIgnored private var followedLogs: Set<String> = []
     @ObservationIgnored private var nextLogID = 0
@@ -118,11 +126,13 @@ final class AppStore {
         while connection == nil {
             do {
                 let link = try await connectStartingDaemon()
+                // It may have closed between its hello and here; its close callback found nothing to clear then.
+                guard link.isOpen else { continue }
                 connection = link
                 connectionProblem = nil
                 if panelOpen {
-                    await setResourceWatch(true)
-                    await followLogs()
+                    reconcile?.cancel()
+                    reconcile = Task { await reconcileStreams() }
                 }
             } catch {
                 connectionProblem = "\(error)"
@@ -152,13 +162,15 @@ final class AppStore {
         })
         let added = sources.subtracting(followedLogs)
         guard !added.isEmpty else { return }
+        // Log events go only to subscribers of `logs:<source>` (PROTOCOL "Logs"). Recorded only once the daemon
+        // took the subscription, and every wait is followed by a check that the panel is still open on this link.
+        guard case .ok? = try? await connection.request(["type": "subscribe", "topics": added.sorted().map { "logs:\($0)" }]),
+              panelOpen, self.connection === connection, !Task.isCancelled else { return }
         followedLogs.formUnion(added)
-        // Log events go only to subscribers of `logs:<source>` (PROTOCOL "Logs").
-        _ = try? await connection.request(["type": "subscribe", "topics": added.sorted().map { "logs:\($0)" }])
         for source in added.sorted() {
-            if case .logs(let reply)? = try? await connection.request(["type": "get_logs", "source": source, "tail": 100]) {
-                appendLogs(source: source, lines: reply.lines ?? [])
-            }
+            guard case .logs(let reply)? = try? await connection.request(["type": "get_logs", "source": source, "tail": 100]) else { continue }
+            guard panelOpen, self.connection === connection, !Task.isCancelled else { return }
+            appendLogs(source: source, lines: reply.lines ?? [])
         }
     }
 
@@ -169,6 +181,8 @@ final class AppStore {
                                 stream: line.stream ?? "stdout", text: line.text ?? ""))
         }
         if logs.count > 500 { logs.removeFirst(logs.count - 500) }
+        linkCache.prune(keepingFrom: logs.first?.id ?? 0)
+        logRevision += 1
     }
 
     /// A new link per attempt (a link connects once), off the main actor: the handshake waits up to 3 s.
@@ -229,7 +243,6 @@ final class AppStore {
         case .event(let event):
             guard event.seq > lastSeq else { return }
             lastSeq = event.seq
-            lastPoll = Date()
             applyEvent(event.body)
         default:
             break
@@ -286,17 +299,12 @@ final class AppStore {
         case .log(let event):
             appendLogs(source: event.source ?? "", lines: event.lines ?? [])
         case .resources(let event):
-            // One index per event, and a write only for a figure that changed: an unchanged write still
-            // invalidates every view that reads `projects` (perf audit #8).
-            var where_: [String: (Int, Int)] = [:]
-            for p in projects.indices {
-                for s in projects[p].services.indices { where_[projects[p].services[s].id] = (p, s) }
-            }
+            // Figures live apart from `projects`: a CPU change redraws only the stats it feeds, not headings,
+            // counts or the menu bar icon (perf audit 2, #8). Unchanged figures are not written.
             for figure in event.services ?? [] {
-                guard let id = figure.id, let (p, s) = where_[id] else { continue }
-                let cpu = figure.cpu_permille ?? 0, rss = figure.rss_bytes ?? 0
-                if projects[p].services[s].cpuPermille != cpu { projects[p].services[s].cpuPermille = cpu }
-                if projects[p].services[s].rssBytes != rss { projects[p].services[s].rssBytes = rss }
+                guard let id = figure.id else { continue }
+                let next = Metric(cpuPermille: figure.cpu_permille ?? 0, rssBytes: figure.rss_bytes ?? 0)
+                if metrics[id] != next { metrics[id] = next }
             }
         default:
             break
@@ -362,26 +370,29 @@ enum DaemonLauncher {
 }
 
 extension AppStore {
-    /// The panel appeared or closed: start or stop the resource and log streams. On open the recent log tail is
-    /// loaded again, so the Logs tab is current without streaming while nobody looks.
+    /// The panel appeared or closed. One reconcile at a time: a newer open or close cancels the one in flight, so a
+    /// quick close never leaves a stream that a slower open started (perf audit 2, #5).
     func panelVisible(_ visible: Bool) {
         guard visible != panelOpen else { return }
         panelOpen = visible
-        Task {
-            await setResourceWatch(visible)
-            if visible {
-                logs = []
-                await followLogs()
-            } else if let connection, !followedLogs.isEmpty {
-                let topics = followedLogs.sorted().map { "logs:\($0)" }
-                followedLogs = []
-                _ = try? await connection.request(["type": "unsubscribe", "topics": topics])
-            }
-        }
+        reconcile?.cancel()
+        reconcile = Task { await reconcileStreams() }
     }
 
-    fileprivate func setResourceWatch(_ on: Bool) async {
+    /// Open: the resource stream, and every log source with its recent tail. Closed: one unsubscribe for both.
+    fileprivate func reconcileStreams() async {
         guard let connection else { return }
-        _ = try? await connection.request(["type": on ? "subscribe" : "unsubscribe", "topics": ["resources"]])
+        if panelOpen {
+            _ = try? await connection.request(["type": "subscribe", "topics": ["resources"]])
+            guard panelOpen, !Task.isCancelled else { return }
+            logs = []
+            logRevision += 1
+            await followLogs()
+        } else {
+            let topics = ["resources"] + followedLogs.sorted().map { "logs:\($0)" }
+            followedLogs = []
+            metrics = [:]
+            _ = try? await connection.request(["type": "unsubscribe", "topics": topics])
+        }
     }
 }

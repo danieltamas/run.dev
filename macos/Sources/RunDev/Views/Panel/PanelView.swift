@@ -32,6 +32,7 @@ struct PanelView: View {
         .frame(width: Size.panelWidth)
         .background(Backdrop())
         .environment(\.inFlight, store.inFlight)
+        .environment(\.panelVisible, store.panelOpen || store.demo)
     }
 
     private func badge(_ tab: PanelTab) -> Int {
@@ -127,13 +128,13 @@ struct PanelList: View {
                 RowStack(items: store.visibleDeployProjects) { DeployRunRow(store: store, project: $0) } header: { EmptyView() }
             }
         case .logs:
-            if store.visibleLogs.isEmpty {
+            if store.visibleLogGroups.isEmpty {
                 VStack(alignment: .leading, spacing: Space.s) {
                     LogFocusChip(store: store)
                     PanelEmpty(symbol: "text.alignleft", title: "No log lines yet", detail: "Service output shows here as it arrives.")
                 }
             } else {
-                RowStack(items: store.visibleLogGroups) { LogGroupRow(group: $0) } header: { LogFocusChip(store: store) }
+                RowStack(items: store.visibleLogGroups) { LogGroupRow(group: $0, links: store.linkCache) } header: { LogFocusChip(store: store) }
             }
         }
     }

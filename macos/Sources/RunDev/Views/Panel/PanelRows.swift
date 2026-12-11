@@ -26,6 +26,7 @@ struct DomainRow: View {
 /// URLs clickable.
 struct LogGroupRow: View {
     let group: LogGroup
+    let links: LinkCache
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xxs) {
@@ -35,8 +36,9 @@ struct LogGroupRow: View {
                 Spacer(minLength: Space.xs)
                 Text(Format.time(group.lines.last?.tsMs ?? 0)).font(.house.badge).monospacedDigit().foregroundStyle(Theme.textTertiary)
             }
-            ForEach(group.lines) { line in
-                Text(Self.linked(line.text)).font(.house.mono)
+            // A busy service fills one group; only its newest lines are drawn.
+            ForEach(group.lines.suffix(LogGroup.drawnLines)) { line in
+                Text(links.display(line)).font(.house.mono).tint(Theme.accent)
                     .foregroundStyle(line.stream == "stderr" ? Theme.crit : Theme.textPrimary)
                     .lineLimit(Size.clampLines)
                     .textSelection(.enabled)
@@ -46,19 +48,6 @@ struct LogGroupRow: View {
         .padding(.vertical, Space.xs)
         // Without this the row is as wide as its text and the stack centres it, so lines zigzag.
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// The line with every http(s) URL as a link; the rest stays plain text.
-    static func linked(_ text: String) -> AttributedString {
-        var result = AttributedString(text)
-        for match in text.matches(of: /https?:\/\/[^\s'"<>)\]]+/) {
-            guard let url = URL(string: String(match.output)),
-                  let lower = AttributedString.Index(match.range.lowerBound, within: result),
-                  let upper = AttributedString.Index(match.range.upperBound, within: result) else { continue }
-            result[lower..<upper].link = url
-            result[lower..<upper].foregroundColor = Theme.accent
-        }
-        return result
     }
 }
 
