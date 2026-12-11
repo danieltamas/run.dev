@@ -17,6 +17,15 @@ groups the URLs one company runs.
 - In the terminal dashboard, `d` deploys the selected URL.
 - Start, Stop and Restart show "starting...", "stopping..." on the row the
   moment you press, instead of waiting for the service to answer.
+- A running deploy shows everywhere: "deploying..." on the URL's row, a
+  "deploying" count on its project heading, and an upload arrow as the menu
+  bar icon while any URL deploys.
+- Deploys are harder to redirect. A confirmed deploy runs the `deploy.sh`
+  bytes you approved, even if the file changes while an earlier step runs; it
+  stops if the repo's git folder or origin's push URLs change; and a
+  service's `.env` can no longer point git at another repo or config.
+- Project and service names can no longer contain `/`: two different
+  services could otherwise share one deploy and log key.
 - A project-level `deploy:` block from 0.4.5 still works for a project with
   one URL. With several URLs it is refused, with a message naming the URLs.
 - After updating, restart the daemon (Restart in the app footer). An app or

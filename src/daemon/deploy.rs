@@ -25,7 +25,64 @@ struct Token {
     /// The digest of `deploy.sh` at prepare: the script can be git-ignored, so neither the revision nor a clean
     /// tree would see it change.
     script: String,
+    /// The repo the deploy runs in, with symlinks resolved, its git directory and origin's push URL: a symlink
+    /// switched to another clone or a rewritten remote changes none of the fields above (review 2026-12-11, finding 4).
+    repo_id: PathBuf,
+    target: GitTarget,
     expires_ms: u64,
+}
+
+/// Where git in the repo actually reads and pushes.
+#[derive(Clone, PartialEq, Default)]
+pub(super) struct GitTarget {
+    git_dir: String,
+    push_urls: String,
+}
+
+/// Variables that point git at another repository or config. They are removed from every git read and every
+/// step, so a service `.env` cannot send a validated deploy to another repo (review 2026-12-11, finding 4).
+pub(super) const GIT_REDIRECTS: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    "GIT_CONFIG",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+];
+
+pub(super) fn is_git_redirect(name: &str) -> bool {
+    GIT_REDIRECTS.contains(&name) || name.starts_with("GIT_CONFIG_KEY_") || name.starts_with("GIT_CONFIG_VALUE_")
+}
+
+/// Remove every git redirect the daemon itself inherited from a command's environment.
+pub(super) fn strip_git_redirects(command: &mut tokio::process::Command) {
+    for name in GIT_REDIRECTS {
+        command.env_remove(name);
+    }
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_some_and(is_git_redirect) {
+            command.env_remove(name);
+        }
+    }
+}
+
+/// Read where git in `repo` reads and pushes.
+pub(super) async fn git_target(repo: &Path) -> Result<GitTarget, String> {
+    Ok(GitTarget {
+        git_dir: git(repo, &["rev-parse", "--absolute-git-dir"]).await?,
+        // Every push URL: git pushes to all of them, so an added one must change the target too. A repo with no
+        // origin has none; removing or adding one later still changes the target.
+        push_urls: git(repo, &["remote", "get-url", "--push", "--all", "origin"]).await.unwrap_or_default(),
+    })
 }
 
 /// Issued tokens and the last or running deploy of each service, keyed `project/service`.
@@ -100,8 +157,13 @@ pub(super) struct Plan {
     pub repo: PathBuf,
     pub revision: String,
     pub script: String,
-    /// `repo` with symlinks resolved: the key of the one-deploy-per-repo reservation.
+    /// The `deploy.sh` bytes whose digest is `script`: a confirmed deploy runs these, not whatever the file holds
+    /// by the time its step starts (review 2026-12-11, finding 5).
+    pub script_bytes: Option<Vec<u8>>,
+    /// `repo` with symlinks resolved: where git and the steps run, and the key of the one-deploy-per-repo reservation.
     pub repo_id: PathBuf,
+    /// Set by `deploy_confirm`; each step checks git still reads and pushes there.
+    pub target: GitTarget,
 }
 
 /// The status, token and log key of one service's deploys.
@@ -145,15 +207,19 @@ fn plan_for(project: &str, service: Option<&str>) -> Result<Plan, (&'static str,
         None if repo.join("deploy.sh").is_file() => DeployConfig::default_for_deploy_script(),
         None => return Err(("no_deploy_config", format!("{service} has no deploy: key and no ./deploy.sh"))),
     };
-    let script = std::fs::read(repo.join("deploy.sh")).map(|bytes| projects::revision(&bytes)).unwrap_or_default();
-    let repo_id = std::fs::canonicalize(&repo).unwrap_or_else(|_| repo.clone());
-    Ok(Plan { config, service, deploy, repo, revision: file.revision.clone(), script, repo_id })
+    let repo_id = std::fs::canonicalize(&repo).map_err(|e| ("no_deploy_config", format!("{}: {e}", repo.display())))?;
+    let script_bytes = std::fs::read(repo_id.join("deploy.sh")).ok();
+    let script = script_bytes.as_deref().map(projects::revision).unwrap_or_default();
+    let revision = file.revision.clone();
+    Ok(Plan { config, service, deploy, repo, revision, script, script_bytes, repo_id, target: GitTarget::default() })
 }
 
 /// Run one read-only `git` command in `repo`. Any failure is an `Err` with the reason.
 async fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
     let git = crate::core::tools::resolve("git").ok_or("git is not installed on the tool search path")?;
-    let child = tokio::process::Command::new(git)
+    let mut command = tokio::process::Command::new(git);
+    strip_git_redirects(&mut command);
+    let child = command
         .args(args)
         .current_dir(repo)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -180,6 +246,7 @@ fn count(text: &str) -> Result<u64, String> {
 struct Ready {
     head: String,
     commits: u64,
+    target: GitTarget,
 }
 
 /// The preflight checks, in order. Every failing check is reported, so the user fixes them at once.
@@ -190,12 +257,13 @@ async fn preflight(engine: &Engine, project: &str, plan: &Plan) -> Result<Ready,
     let upstream = format!("origin/{branch}");
 
     let read = async {
-        let dirty = git(&plan.repo, &["status", "--porcelain"]).await?;
-        let current = git(&plan.repo, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
-        let head = git(&plan.repo, &["rev-parse", "HEAD"]).await?;
-        let behind = count(&git(&plan.repo, &["rev-list", "--count", &format!("HEAD..{upstream}")]).await?)?;
-        let ahead = count(&git(&plan.repo, &["rev-list", "--count", &format!("{upstream}..HEAD")]).await?)?;
-        Ok::<_, String>((dirty, current, head, behind, ahead))
+        let dirty = git(&plan.repo_id, &["status", "--porcelain"]).await?;
+        let current = git(&plan.repo_id, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
+        let head = git(&plan.repo_id, &["rev-parse", "HEAD"]).await?;
+        let behind = count(&git(&plan.repo_id, &["rev-list", "--count", &format!("HEAD..{upstream}")]).await?)?;
+        let ahead = count(&git(&plan.repo_id, &["rev-list", "--count", &format!("{upstream}..HEAD")]).await?)?;
+        let target = git_target(&plan.repo_id).await?;
+        Ok::<_, String>((dirty, current, head, behind, ahead, target))
     };
     let state = match read.await {
         Ok(state) => Some(state),
@@ -204,7 +272,7 @@ async fn preflight(engine: &Engine, project: &str, plan: &Plan) -> Result<Ready,
             None
         }
     };
-    if let Some((dirty, current, _, behind, _)) = &state {
+    if let Some((dirty, current, _, behind, _, _)) = &state {
         let changed = dirty.lines().filter(|l| !l.trim().is_empty()).count();
         if changed > 0 {
             reasons.push(reason("clean_tree", format!("{changed} {} uncommitted changes", if changed == 1 { "file has" } else { "files have" })));
@@ -222,7 +290,7 @@ async fn preflight(engine: &Engine, project: &str, plan: &Plan) -> Result<Ready,
         reasons.push(reason("running", format!("a deploy of another URL in {} is running", plan.repo.display())));
     }
     match state {
-        Some((_, _, head, _, ahead)) if reasons.is_empty() => Ok(Ready { head, commits: ahead }),
+        Some((_, _, head, _, ahead, target)) if reasons.is_empty() => Ok(Ready { head, commits: ahead, target }),
         _ => Err(reasons),
     }
 }
@@ -267,6 +335,8 @@ impl Engine {
                 commits: ready.commits,
                 revision: plan.revision.clone(),
                 script: plan.script.clone(),
+                repo_id: plan.repo_id.clone(),
+                target: ready.target.clone(),
                 expires_ms,
             },
         );
@@ -301,11 +371,11 @@ impl Engine {
             return Reply::error("token", "the deploy token expired");
         }
         // The target must resolve to the service the token was issued for: a confirm never ships another repo.
-        let plan = match plan_for(project, target["service"].as_str()) {
+        let mut plan = match plan_for(project, target["service"].as_str()) {
             Ok(plan) if plan.service != token.service => {
                 return Reply::error("token", format!("the token is for {}, not {}", token.service, plan.service))
             }
-            Ok(plan) if plan.revision == token.revision && plan.script == token.script => plan,
+            Ok(plan) if plan.revision == token.revision && plan.script == token.script && plan.repo_id == token.repo_id => plan,
             Ok(_) => return Reply::error("token", "the deploy settings changed since deploy_prepare"),
             Err((_, message)) => return Reply::error("token", message),
         };
@@ -315,21 +385,24 @@ impl Engine {
         let (head_args, ahead_args) = (["rev-parse", "HEAD"], ["rev-list", "--count", range.as_str()]);
         let (dirty_args, branch_args) = (["status", "--porcelain"], ["rev-parse", "--abbrev-ref", "HEAD"]);
         let read = async {
-            let (head, ahead, dirty, current) = tokio::join!(
-                git(&plan.repo, &head_args),
-                git(&plan.repo, &ahead_args),
-                git(&plan.repo, &dirty_args),
-                git(&plan.repo, &branch_args)
+            let (head, ahead, dirty, current, git_target) = tokio::join!(
+                git(&plan.repo_id, &head_args),
+                git(&plan.repo_id, &ahead_args),
+                git(&plan.repo_id, &dirty_args),
+                git(&plan.repo_id, &branch_args),
+                git_target(&plan.repo_id)
             );
-            Ok::<_, String>((head?, count(&ahead?)?, dirty?.trim().is_empty(), current? == token.branch))
+            Ok::<_, String>((head?, count(&ahead?)?, dirty?.trim().is_empty(), current? == token.branch, git_target? == token.target))
         };
         match read.await {
-            Ok((head, ahead, true, true)) if head == token.head && ahead == token.commits => {}
-            Ok((_, _, false, _)) => return Reply::error("token", "the working tree changed since deploy_prepare"),
-            Ok((_, _, _, false)) => return Reply::error("token", "the checked-out branch changed since deploy_prepare"),
+            Ok((head, ahead, true, true, true)) if head == token.head && ahead == token.commits => {}
+            Ok((_, _, false, _, _)) => return Reply::error("token", "the working tree changed since deploy_prepare"),
+            Ok((_, _, _, false, _)) => return Reply::error("token", "the checked-out branch changed since deploy_prepare"),
+            Ok((_, _, _, _, false)) => return Reply::error("token", "the git directory or origin's push URL changed since deploy_prepare"),
             Ok(_) => return Reply::error("token", "the head commit changed since deploy_prepare"),
             Err(message) => return Reply::error("token", format!("cannot re-read the head commit: {message}")),
         }
+        plan.target = token.target.clone();
         let status_key = key(project, &plan.service);
         if self.deploys.is_running(&status_key) {
             return Reply::error("token", format!("a deploy of {} is already running", plan.service));

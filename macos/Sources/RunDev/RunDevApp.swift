@@ -34,7 +34,7 @@ struct RunDevApp: App {
                 .onAppear { store.panelVisible(true) }
                 .onDisappear { store.panelVisible(false) }
         } label: {
-            MenuBarGlyph(alert: store.needsAttention)
+            MenuBarGlyph(alert: store.needsAttention, deploying: store.isDeploying)
         }
         .menuBarExtraStyle(.window)
 
@@ -48,14 +48,17 @@ struct RunDevApp: App {
 /// The static template glyph, with a 6 pt crit dot when a service crashed or a deploy failed.
 struct MenuBarGlyph: View {
     let alert: Bool
+    let deploying: Bool
 
     var body: some View {
-        Image(nsImage: Self.image(alert: alert))
+        Image(nsImage: Self.image(alert: alert, deploying: deploying))
     }
 
-    static func image(alert: Bool) -> NSImage {
+    static func image(alert: Bool, deploying: Bool = false) -> NSImage {
         let size = NSSize(width: Size.menuBarGlyph, height: Size.menuBarGlyph)
-        let symbol = NSImage(systemSymbolName: "bolt.horizontal.circle", accessibilityDescription: "Run.dev") ?? NSImage()
+        // An upload arrow while any URL deploys, so a running deploy shows with the panel closed.
+        let name = deploying ? "arrow.up.circle" : "bolt.horizontal.circle"
+        let symbol = NSImage(systemSymbolName: name, accessibilityDescription: deploying ? "Run.dev, deploying" : "Run.dev") ?? NSImage()
         let image = NSImage(size: size, flipped: false) { rect in
             symbol.draw(in: rect.insetBy(dx: 1, dy: 1))
             if alert {

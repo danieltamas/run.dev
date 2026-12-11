@@ -20,6 +20,11 @@ struct ServiceRow: View {
                         if ["starting", "stopping", "restarting"].contains(service.status) {
                             Text("\(service.status)...").font(.house.meta).foregroundStyle(Theme.warn).lineLimit(1).fixedSize()
                         }
+                        if service.deploy?.state == "running" {
+                            Label("deploying...", systemImage: "arrow.up.circle").font(.house.meta)
+                                .foregroundStyle(Theme.accent).lineLimit(1).fixedSize()
+                                .probeText("service-deploying", service.name, row: service.row)
+                        }
                     }
                     // A service is often named after its domain; then the name alone says it, once.
                     if !service.domain.isEmpty, service.domain != service.name {
@@ -133,6 +138,11 @@ struct ProjectHeading: View {
                 .probeText("project-heading", project.name, row: project.row)
             Text("\(up)/\(project.services.count) up").font(.house.badge)
                 .foregroundStyle(up > 0 ? Theme.ok : Theme.textTertiary)
+            let deploying = project.services.filter { $0.deploy?.state == "running" }.count
+            if deploying > 0 {
+                Label("\(deploying) deploying", systemImage: "arrow.up.circle").font(.house.badge)
+                    .foregroundStyle(Theme.accent).lineLimit(1).fixedSize()
+            }
             Spacer(minLength: Space.xs)
             ActionsMenu(help: "Actions for \(project.name)") {
                 if up < project.services.count {

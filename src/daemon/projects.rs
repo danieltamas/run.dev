@@ -62,7 +62,14 @@ pub fn all() -> Vec<ProjectFile> {
         .filter_map(read_file)
         // A hand-written file can hold any text; names with control or invisible characters never reach a snapshot,
         // a terminal or the app (security review S13).
-        .filter(|f| is_plain_text(&f.name) && f.config["services"].as_object().is_none_or(|m| m.keys().all(|k| is_plain_text(k))))
+        // No `/` either: `project/service` is the deploy, log and row key, and a slash in a name would let two
+        // services share one (review 2026-12-11, finding 6).
+        .filter(|f| {
+            is_key_part(&f.name)
+                && f.config["services"]
+                    .as_object()
+                    .is_none_or(|m| m.keys().all(|k| is_key_part(k)))
+        })
         .collect();
     files.sort_by(|a, b| a.name.cmp(&b.name));
     files
@@ -90,9 +97,9 @@ pub fn write(project: &str, expected_revision: &str, config: &Value) -> Result<S
             typed.name
         )));
     }
-    if let Some(bad) = typed.services.keys().find(|key| !is_plain_text(key)) {
+    if let Some(bad) = typed.services.keys().find(|key| !is_key_part(key)) {
         return Err(EditError::Invalid(format!(
-            "service name {bad:?} has control or invisible characters"
+            "service name {bad:?} has a slash, control or invisible characters"
         )));
     }
     // Every client saves through here, so the service rules live here (QA F-05): project files sit in the
@@ -165,6 +172,11 @@ pub fn write(project: &str, expected_revision: &str, config: &Value) -> Result<S
         let _ = std::fs::remove_file(old);
     }
     Ok(revision(yaml.as_bytes()))
+}
+
+/// A project or service name as one half of a `project/service` key.
+fn is_key_part(name: &str) -> bool {
+    !name.contains('/') && is_plain_text(name)
 }
 
 fn is_safe_name(name: &str) -> bool {

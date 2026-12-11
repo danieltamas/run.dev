@@ -93,6 +93,7 @@ final class AppStore {
     var upCount: Int { services.filter(\.isUp).count }
     var crashed: [ServiceItem] { services.filter { $0.status == "crashed" } }
     var failedDeploys: [ServiceItem] { services.filter { $0.deploy?.state == "failed" } }
+    var isDeploying: Bool { services.contains { $0.deploy?.state == "running" } }
 
     /// "5/6 up", or the first crashed service.
     var health: (text: String, signal: Signal) {
