@@ -23,6 +23,16 @@ extension AppStore {
         }
     }
 
+    /// The visible services under their project, as the terminal dashboard groups them.
+    var groupedServices: [ServiceEntry] {
+        let visible = Dictionary(grouping: visibleServices, by: \.project)
+        return projects.flatMap { project -> [ServiceEntry] in
+            guard let shown = visible[project.name] else { return [] }
+            let heading = ServiceEntry.project(name: project.name, up: project.services.filter(\.isUp).count, total: project.services.count)
+            return [heading] + shown.map(ServiceEntry.service)
+        }
+    }
+
     var visibleDomains: [ServiceItem] {
         services.filter { !$0.domain.isEmpty && (filter != "live" || $0.isUp) && matches($0.domain) }
     }

@@ -59,7 +59,7 @@ struct PanelHeader: View {
             }
             AsyncIconButton(symbol: "arrow.clockwise", help: "Refresh", id: "refresh", action: store.pressRefresh())
                 .probe("refresh")
-            IconButton(symbol: "gearshape", help: "Settings") { openSettings() }
+            IconButton(symbol: "gearshape", help: "Settings") { AppLifecycle.activate(); openSettings() }
                 .probe("settings")
             Chip(text: "\(store.upCount) live", symbol: "dot.radiowaves.left.and.right", color: Theme.ok)
         }
@@ -103,7 +103,12 @@ struct PanelList: View {
             if store.visibleServices.isEmpty {
                 PanelEmpty(symbol: "server.rack", title: "No services", detail: "Add a project in Settings, or run rundev in a project folder.")
             } else {
-                RowStack(items: store.visibleServices) { ServiceRow(store: store, service: $0) } header: { EmptyView() }
+                RowStack(items: store.groupedServices) { entry in
+                    switch entry {
+                    case .project(let name, let up, let total): ProjectHeading(name: name, up: up, total: total)
+                    case .service(let service): ServiceRow(store: store, service: service)
+                    }
+                } header: { EmptyView() }
             }
         case .domains:
             if store.visibleDomains.isEmpty {

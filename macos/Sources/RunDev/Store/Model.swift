@@ -17,6 +17,19 @@ enum PanelTab: String, CaseIterable, Identifiable {
     }
 }
 
+/// One row of the Services tab: a project heading or a service under it.
+enum ServiceEntry: Identifiable {
+    case project(name: String, up: Int, total: Int)
+    case service(ServiceItem)
+
+    var id: String {
+        switch self {
+        case .project(let name, _, _): "project:\(name)"
+        case .service(let service): service.row
+        }
+    }
+}
+
 struct ServiceItem: Identifiable, Equatable {
     var project: String
     var name: String

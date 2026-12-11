@@ -269,16 +269,21 @@ final class AppStore {
 
 /// Starts `rundev daemon` detached, from the same tool search path the CLI uses.
 enum DaemonLauncher {
-    static func start() throws {
-        // The rundev inside this bundle first: it is the version the app was built with (review C20). An older
-        // rundev elsewhere on the PATH may not have the `daemon` command at all.
+    /// The rundev inside this bundle first: it is the version the app was built with (review C20). An older
+    /// rundev elsewhere on the PATH (a 0.3 build in ~/.cargo/bin) has no `daemon` or `shell` command at all.
+    static func binary() throws -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let bundled = Bundle.main.resourceURL.map { $0.appendingPathComponent("rundev").path }
-        let candidates = [bundled].compactMap { $0 } + ["\(home)/.local/bin/rundev", "\(home)/.cargo/bin/rundev", "\(home)/.local/bin/rundev", "/opt/homebrew/bin/rundev", "/usr/local/bin/rundev"]
+        let candidates = [bundled].compactMap { $0 } + ["\(home)/.local/bin/rundev", "/opt/homebrew/bin/rundev", "/usr/local/bin/rundev", "\(home)/.cargo/bin/rundev"]
             + (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map { "\($0)/rundev" }
         guard let binary = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
             throw DaemonError("rundev is not installed: run the installer from getrun.dev")
         }
+        return binary
+    }
+
+    static func start() throws {
+        let binary = try binary()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: binary)
         process.arguments = ["daemon"]

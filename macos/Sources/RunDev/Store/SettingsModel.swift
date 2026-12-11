@@ -124,6 +124,9 @@ enum GlobalConfig {
 enum AppLifecycle {
     @MainActor static func quit() { NSApp.terminate(nil) }
 
+    /// A menu bar app is never frontmost: without this, Settings opens behind every other window.
+    @MainActor static func activate() { NSApp.activate(ignoringOtherApps: true) }
+
     /// Opens a new copy of the bundle, then quits this one.
     @MainActor static func restart() {
         let configuration = NSWorkspace.OpenConfiguration()

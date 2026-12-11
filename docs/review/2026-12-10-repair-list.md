@@ -127,3 +127,7 @@ end, checks the file with `pfctl -nf` before replacing it, and reloads the main 
 anchor point. install.sh uses the same path; its rollback empties only the `rundev` anchor (no more `pfctl -d`).
 Checked here: the rewrite of this Mac's /etc/pf.conf parses (`pfctl -nf`) and is idempotent. Not run here: the
 root install itself (needs sudo).
+
+## After 0.4.0 (2026-12-11)
+
+- S15 reverted after the owner reported AI broken: without the `http://localhost:3456/v1` default, AI fixes and diagnose stopped working for every 0.3 user who never wrote a `claude_proxy`. The default is loopback only; a `claude_proxy` in config.yaml still overrides it.

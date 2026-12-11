@@ -1,5 +1,19 @@
 # run.dev release log
 
+## 0.4.1 (2026-12-11)
+
+Fixes for the menu bar app, from the first day of use.
+
+- Services are grouped under their project, as in the terminal dashboard, and
+  a service named after its domain no longer shows the domain twice.
+- AI fix and diagnose work again without a config file: the Claude proxy
+  defaults to `http://localhost:3456/v1`, as it did in 0.3. A `claude_proxy`
+  in config.yaml still overrides it.
+- The shell button opens a working shell even when an older rundev sits
+  earlier on your PATH.
+- The Settings button brings the Settings window to the front.
+- Log lines line up on the left, and the panel footer is one row.
+
 ## 0.4.0 (2026-12-11)
 
 New: a menu bar app, a background daemon, and deploys from the dashboard.

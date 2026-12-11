@@ -90,7 +90,6 @@ pub async fn ask_claude(prompt: &str) -> Option<String> {
 #[cfg(feature = "ai")]
 async fn ask_claude_inner(prompt: &str) -> Option<String> {
     let config = load_global_config();
-    // No default receiver (security review S15): AI runs only with a proxy written in config.yaml.
     let proxy_url = config.claude_proxy?;
 
     let client = Client::builder()

@@ -13,10 +13,15 @@ struct ServiceRow: View {
                 VStack(alignment: .leading, spacing: Space.xxs) {
                     Text(service.name).font(.house.rowTitle).foregroundStyle(Theme.textPrimary).lineLimit(1)
                         .probeText("service-name", service.name, row: service.row)
-                    LinkButton(title: service.domain.isEmpty ? service.project : service.domain) { store.openDomain(service.domain) }
-                        .lineLimit(1)
-                        .probeText("service-domain", service.domain, row: service.row)
+                    // A service is often named after its domain; then the name alone says it, once.
+                    if !service.domain.isEmpty, service.domain != service.name {
+                        LinkButton(title: service.domain) { store.openDomain(service.domain) }
+                            .lineLimit(1)
+                            .probeText("service-domain", service.domain, row: service.row)
+                    }
                 }
+                .contentShape(Rectangle())
+                .onTapGesture { if service.isUp { store.openDomain(service.domain) } }
                 Spacer(minLength: Space.xs)
                 Text(Format.usage(service))
                     .font(.house.badge).foregroundStyle(Theme.textTertiary).lineLimit(1).fixedSize()
@@ -39,6 +44,24 @@ struct ServiceRow: View {
                     .probeText("service-reason", reason, row: service.row)
             }
         }
+    }
+}
+
+/// A project's heading in the Services tab: its name and how many of its services run.
+struct ProjectHeading: View {
+    let name: String
+    let up: Int
+    let total: Int
+
+    var body: some View {
+        HStack(spacing: Space.s) {
+            Eyebrow(text: name)
+                .probeText("project-heading", name, row: "project:\(name)")
+            Spacer(minLength: Space.xs)
+            Text("\(up)/\(total) up").font(.house.badge)
+                .foregroundStyle(up > 0 ? Theme.ok : Theme.textTertiary)
+        }
+        .padding(.top, Space.s)
     }
 }
 
@@ -78,6 +101,7 @@ struct DeployRow: View {
                 Chip(text: project.deploy?.state ?? "never", color: Format.color(project.deploy?.state ?? ""))
                 IconButton(symbol: "slider.horizontal.3", help: "Edit deploy steps") {
                     store.editDeployInSettings(project.name)
+                    AppLifecycle.activate()
                     openSettings()
                 }
                     .probe("edit", row: project.row)
@@ -114,6 +138,8 @@ struct LogRow: View {
                 .foregroundStyle(line.stream == "stderr" ? Theme.crit : Theme.textPrimary).lineLimit(Size.clampLines)
                 .probeText("log-text", line.text, row: "log:\(line.id)")
         }
+        // Without this the row is as wide as its text and the stack centres it, so lines zigzag.
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -136,7 +162,6 @@ struct PanelFooter: View {
                 Spacer(minLength: Space.xs)
                 AppControls(restart: { AppLifecycle.restart() }, quit: { AppLifecycle.quit() })
             }
-            Text("Quit leaves services and domains running.").font(.house.meta).foregroundStyle(Theme.textTertiary)
         }
     }
 }

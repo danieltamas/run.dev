@@ -231,9 +231,11 @@ extension AppStore {
     /// Events permission is asked.
     func openShell(_ service: ServiceItem) {
         let script = FileManager.default.temporaryDirectory.appendingPathComponent("rundev-shell-\(service.project)-\(service.name).command")
-        let quoted = "'" + service.id.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        let body = "#!/bin/sh\nexport PATH=\"$HOME/.cargo/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"\nexec rundev shell \(quoted)\n"
+        func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         do {
+            // The same binary the app starts the daemon with, by absolute path: a bare `rundev` found an old
+            // 0.3 build in ~/.cargo/bin that has no `shell` command.
+            let body = "#!/bin/sh\nexec \(quoted(try DaemonLauncher.binary())) shell \(quoted(service.id))\n"
             try body.write(to: script, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
             NSWorkspace.shared.open(script)

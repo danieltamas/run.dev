@@ -79,7 +79,9 @@ impl DeployConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GlobalConfig {
-    #[serde(default)]
+    /// The local Claude Code proxy that 0.3 used without any config. A loopback address only: removing
+    /// the default in 0.4.0 (review S15) broke AI for every upgrader, so the owner restored it.
+    #[serde(default = "default_claude_proxy")]
     pub claude_proxy: Option<String>,
     #[serde(default)]
     pub premium: bool,
@@ -90,6 +92,10 @@ pub struct GlobalConfig {
     pub remember_cloak_unlock: bool,
 }
 
+fn default_claude_proxy() -> Option<String> {
+    Some("http://localhost:3456/v1".to_string())
+}
+
 fn default_theme() -> String {
     "default".to_string()
 }
@@ -97,7 +103,7 @@ fn default_theme() -> String {
 impl Default for GlobalConfig {
     fn default() -> Self {
         Self {
-            claude_proxy: None,
+            claude_proxy: default_claude_proxy(),
             premium: false,
             theme: "default".to_string(),
             remember_cloak_unlock: false,
