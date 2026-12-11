@@ -50,16 +50,60 @@ pub fn shell(target: &str) -> anyhow::Result<i32> {
     vars.entry("PATH".to_string())
         .or_insert_with(crate::core::tools::search_path);
     // The shell keeps an inherited PWD that names its cwd; without it, it reports the physical
-    // path (/private/tmp/... for /tmp/... on macOS) instead of the configured one.
-    vars.insert("PWD".to_string(), dir.to_string_lossy().to_string());
+    // path (/private/tmp/... for /tmp/... on macOS) instead of the configured one. A trailing
+    // slash in the YAML path would leave zsh's `%1~` prompt segment empty.
+    let pwd = dir.to_string_lossy().trim_end_matches('/').to_string();
+    vars.insert(
+        "PWD".to_string(),
+        if pwd.is_empty() { "/".to_string() } else { pwd },
+    );
     let shell = std::env::var("SHELL")
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "/bin/sh".to_string());
-    let error = std::process::Command::new(&shell)
-        .current_dir(&dir)
-        .envs(&vars)
-        .exec();
+    let mut command = std::process::Command::new(&shell);
+    command.current_dir(&dir).envs(&vars);
+    mark_prompt(&mut command, &shell, target);
+    let error = command.exec();
     eprintln!("rundev shell: cannot start {shell}: {error}");
     Ok(1)
+}
+
+/// The `run.dev:<service>` prompt tag 0.3 had, so the shell says whose env it holds. The user's
+/// own rc files still load first: zsh through a ZDOTDIR whose files source them, bash through
+/// --rcfile, any other shell through PS1.
+fn mark_prompt(command: &mut std::process::Command, shell: &str, target: &str) {
+    let tag = target.replace(['\'', '"', '\\', '$', '`'], "");
+    let name = std::path::Path::new(shell).file_name().and_then(|n| n.to_str()).unwrap_or("sh");
+    let dir = std::env::temp_dir().join(format!("rundev-shell-{}", tag.replace('/', "-")));
+    let written = match name {
+        "zsh" => std::fs::create_dir_all(&dir)
+            .and_then(|_| std::fs::write(dir.join(".zshenv"), "[ -f \"$HOME/.zshenv\" ] && source \"$HOME/.zshenv\"\n"))
+            .and_then(|_| {
+                let rc = format!(
+                    "ZDOTDIR=\"$HOME\"\n[ -f \"$HOME/.zshrc\" ] && source \"$HOME/.zshrc\"\nPROMPT=$'%{{\\e[48;5;31m\\e[97m%}} run.dev:{tag} %{{\\e[0m%}} '\"$PROMPT\"\n"
+                );
+                std::fs::write(dir.join(".zshrc"), rc)
+            })
+            .map(|_| {
+                command.env("ZDOTDIR", &dir);
+            }),
+        "bash" => std::fs::create_dir_all(&dir)
+            .and_then(|_| {
+                let rc = format!(
+                    "[ -f \"$HOME/.bashrc\" ] && source \"$HOME/.bashrc\"\nPS1=\"\\[\\e[48;5;31m\\e[97m\\] run.dev:{tag} \\[\\e[0m\\] $PS1\"\n"
+                );
+                std::fs::write(dir.join("bashrc"), rc)
+            })
+            .map(|_| {
+                command.arg("--rcfile").arg(dir.join("bashrc"));
+            }),
+        _ => {
+            command.env("PS1", format!("run.dev:{tag} $ "));
+            Ok(())
+        }
+    };
+    if let Err(e) = written {
+        eprintln!("rundev shell: no prompt tag ({e})");
+    }
 }
