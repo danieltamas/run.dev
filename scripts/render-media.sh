@@ -18,7 +18,7 @@ rm -rf "$media/tui" "$media/app"
 "$app" --render-screenshots "$home/renders" --all-looks
 mkdir -p "$media/app"
 # Only the shots the README and the homepage use; the test re-renders and matches bytes.
-for shot in rundev/panel-services.png rundev/panel-deploys.png solidGlassLight/panel-services.png rundev/settings-projects.png; do
+for shot in rundev/panel-services.png rundev/panel-domains.png rundev/panel-logs.png rundev/panel-deploys.png solidGlassLight/panel-services.png rundev/settings-projects.png; do
   cp "$home/renders/$shot" "$media/app/$(echo "$shot" | tr / -)"
 done
 echo "rendered into $media"

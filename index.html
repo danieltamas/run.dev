@@ -616,17 +616,26 @@
     .rail { grid-template-rows: auto auto; }
     .rail figure { scroll-snap-align: start; margin: 0; grid-row: span 2; display: grid; grid-template-rows: subgrid; row-gap: 0; align-items: start; }
 
-    .same { margin-top: var(--s7); display: grid; gap: var(--s6); }
-    .same figure { margin: 0; min-width: 0; }
-    .same img { display: block; width: 100%; height: auto; }
-    .same-tui img { border: 1px solid var(--line-strong); border-radius: var(--r2); }
-    .same-panel { max-width: 320px; }
-    .same-panel img { border-radius: 16px; border: 1px solid #2a2340; }
-    .same figcaption { margin-top: var(--s3); font-size: var(--fs-small); color: var(--text-3); text-wrap: pretty; }
-    .same figcaption strong { display: block; margin-bottom: 2px; font-family: var(--font-mono); font-weight: 500; font-size: var(--fs-label); color: var(--text); }
-    .same figcaption kbd { height: 22px; min-width: 22px; }
+    /* Four clients wired into one bus that drops into the daemon: the hero's wires, at diagram scale. */
+    .ways { margin: var(--s7) 0 0; }
+    .ways-in { list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); }
+    .ways-in li {
+      position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 2px var(--s3); align-items: center;
+      padding: var(--s3) var(--s4); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r1);
+    }
+    .ways-in svg { grid-row: 1 / span 2; width: 22px; height: 22px; color: var(--cyan); }
+    .ways-in b { font-family: var(--font-mono); font-weight: 600; font-size: var(--fs-mono); color: var(--text); }
+    .ways-in span { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--text-3); overflow-wrap: anywhere; }
+    .ways-bus { height: var(--s6); margin: 0 12.5%; border-left: 1px solid var(--wire); border-right: 1px solid var(--wire); border-bottom: 1px solid var(--wire); }
+    .ways-daemon {
+      position: relative; display: flex; flex-direction: column; gap: 2px; max-width: 520px; margin: var(--s5) auto 0;
+      padding: var(--s3) var(--s4); border: 1px solid var(--cyan); border-radius: var(--r1); background: var(--bg); text-align: center;
+    }
+    .ways-daemon::before { content: ""; position: absolute; left: 50%; top: calc(-1 * var(--s5) - 1px); height: var(--s5); border-left: 1px solid var(--wire); }
     @media (min-width: 768px) {
-      .same { grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); align-items: start; }
+      .ways-in { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .ways-in li::after { content: ""; position: absolute; left: 50%; top: 100%; height: calc(var(--s6) + 1px); border-left: 1px solid var(--wire); }
+      .ways-bus { height: var(--s6); border: 0; border-bottom: 1px solid var(--wire); }
     }
     .rail img { display: block; width: 100%; height: auto; border-radius: 16px; border: 1px solid #2a2340; }
     .rail figure.light img { border-color: #d9d9e0; }
@@ -791,12 +800,13 @@
     @media (min-width: 768px) { .apps { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--s6); } }
     @media (min-width: 1024px) { .apps { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
     .apps a {
-      display: grid; grid-template-columns: minmax(0, 1fr) 20px; gap: var(--s1) var(--s3);
+      display: grid; grid-template-columns: 48px minmax(0, 1fr) 20px; gap: var(--s1) var(--s4);
       padding: var(--s4) 0; border-bottom: 1px solid var(--line); text-decoration: none; min-height: 44px;
     }
-    .apps b { font-family: var(--font-mono); font-weight: 600; color: var(--text); }
-    .apps span { grid-column: 1; color: var(--text-3); font-size: var(--fs-small); }
-    .apps svg { grid-column: 2; grid-row: 1 / span 2; align-self: center; width: 16px; height: 16px; color: var(--text-3); transition: transform 160ms ease-out, color 160ms ease-out; }
+    .apps img { grid-column: 1; grid-row: 1 / span 2; align-self: center; width: 48px; height: 48px; border-radius: 11px; }
+    .apps b { grid-column: 2; font-family: var(--font-mono); font-weight: 600; color: var(--text); }
+    .apps span { grid-column: 2; color: var(--text-3); font-size: var(--fs-small); }
+    .apps svg { grid-column: 3; grid-row: 1 / span 2; align-self: center; width: 16px; height: 16px; color: var(--text-3); transition: transform 160ms ease-out, color 160ms ease-out; }
     .apps a:hover b, .apps a:hover svg { color: var(--cyan); }
     .apps a:hover svg { transform: translate(2px, -2px); }
     .apps-note { margin-top: var(--s4); font-size: var(--fs-small); color: var(--text-3); }
@@ -845,6 +855,9 @@
       <symbol id="i-shell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10l3 2.5L7 15M12.5 15H17"/></symbol>
       <symbol id="i-logs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5 7h14M5 11h10M5 15h14M5 19h8"/></symbol>
       <symbol id="i-deploy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 16.5v-9M8.5 11L12 7.5l3.5 3.5"/></symbol>
+      <symbol id="i-menubar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.5h18"/><rect x="12" y="8" width="8" height="10" rx="2"/><path d="M14.5 11.5h3M14.5 14.5h3M16 5.5v2.5"/></symbol>
+      <symbol id="i-prompt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l4 4-4 4M11 17h8"/></symbol>
+      <symbol id="i-agent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 8L5 12l3.5 4M15.5 8l3.5 4-3.5 4M13 6.5l-2 11"/></symbol>
       <symbol id="i-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
       <symbol id="i-out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 16L16 8M9 8h7v7"/></symbol>
       <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/></symbol>
@@ -947,18 +960,19 @@
           <p>Start a service in one window and the other shows it at once. The daemon starts again at login, with nothing running, and every way in below is a request to it.</p>
         </div>
 
-        <div class="same">
-          <figure class="same-tui">
-            <img src="docs/media/tui/tui-service-selected.svg" width="1008" height="576" loading="lazy" decoding="async"
-                 alt="Terminal dashboard with harbor's web service selected: its crash line, port 5173 is already taken, and the hint to press f to fix it">
-            <figcaption><strong>Terminal</strong>web selected: the crash, its cause and <kbd>f</kbd> to fix it.</figcaption>
-          </figure>
-          <figure class="same-panel">
-            <img src="docs/media/app/rundev-panel-services.png" width="404" height="481" loading="lazy" decoding="async"
-                 alt="Menu bar panel: the same web crash with its error line under the row and a diagnose button">
-            <figcaption><strong>Menu bar</strong>The same crash, first in the list, with its error line.</figcaption>
-          </figure>
-        </div>
+        <figure class="ways" aria-label="Four ways in, one daemon">
+          <ul class="ways-in">
+            <li><svg aria-hidden="true"><use href="#i-menubar"/></svg><b>Menu bar</b><span>RunDev.app</span></li>
+            <li><svg aria-hidden="true"><use href="#i-shell"/></svg><b>Terminal</b><span>rundev</span></li>
+            <li><svg aria-hidden="true"><use href="#i-prompt"/></svg><b>CLI</b><span>rundev up harbor</span></li>
+            <li><svg aria-hidden="true"><use href="#i-agent"/></svg><b>Agents</b><span>rundev status --json</span></li>
+          </ul>
+          <div class="ways-bus" aria-hidden="true"></div>
+          <div class="ways-daemon">
+            <span class="daemon-name">rundev daemon</span>
+            <span class="daemon-does">one socket, your user only; every change goes out to every window at once</span>
+          </div>
+        </figure>
 
         <table class="action-map">
           <caption>One action, three ways in. Each one is a request to the same daemon.</caption>
@@ -1014,9 +1028,14 @@
 
         <div class="rail" tabindex="0" role="group" aria-label="Menu bar panel renders, scroll sideways for more">
           <figure>
-            <img src="docs/media/app/rundev-panel-services.png" width="404" height="481" loading="lazy" decoding="async"
-                 alt="Services tab: web crashed with its error under the row, three services up with CPU and memory">
-            <figcaption><strong>Services</strong>The crash sits at the top, with the line that killed it.</figcaption>
+            <img src="docs/media/app/rundev-panel-domains.png" width="404" height="481" loading="lazy" decoding="async"
+                 alt="Domains tab: each .local domain with the service and port behind it, and a button to open it in the browser">
+            <figcaption><strong>Domains</strong>Every .local address, what answers on it, one click to open.</figcaption>
+          </figure>
+          <figure>
+            <img src="docs/media/app/rundev-panel-logs.png" width="404" height="481" loading="lazy" decoding="async"
+                 alt="Logs tab: recent output of every service with its time and source, stderr lines in red">
+            <figcaption><strong>Logs</strong>Every service's output in one place, with search and an errors filter.</figcaption>
           </figure>
           <figure>
             <img src="docs/media/app/rundev-panel-deploys.png" width="404" height="333" loading="lazy" decoding="async"
@@ -1218,12 +1237,12 @@ rundev daemon               <span class="d"># the background engine</span></pre>
           <p>Also by the same maker, all MIT licensed.</p>
         </div>
         <ul class="apps">
-          <li><a href="https://github.com/danieltamas/macmax"><b>MacMax</b><span>Why is my Mac slow? One answer, from the menu bar.</span><svg aria-hidden="true"><use href="#i-out"/></svg></a></li>
-          <li><a href="https://github.com/danieltamas/bton"><b>Bton</b><span>Pull requests that move themselves.</span><svg aria-hidden="true"><use href="#i-out"/></svg></a></li>
-          <li><a href="https://github.com/danieltamas/runmyjob"><b>RMJ</b><span>Run My Job: your builds and tests, on your boxes.</span><svg aria-hidden="true"><use href="#i-out"/></svg></a></li>
-          <li><a href="https://github.com/danieltamas/agencil"><b>Agencil</b><span>A council of coding agents, on your own subscriptions.</span><svg aria-hidden="true"><use href="#i-out"/></svg></a></li>
-          <li><a href="https://github.com/danieltamas/axon"><b>Axon</b><span>Your coding agents, on one bus.</span><svg aria-hidden="true"><use href="#i-out"/></svg></a></li>
-          <li><a href="https://github.com/danieltamas/cloak"><b>Cloak</b><span>Keep .env secrets away from AI agents.</span><svg aria-hidden="true"><use href="#i-out"/></svg></a></li>
+          <li><a href="https://github.com/danieltamas/macmax"><img src="docs/media/apps/macmax.webp" width="48" height="48" alt="" loading="lazy" decoding="async"><b>MacMax</b><span>Why is my Mac slow? One answer, from the menu bar.</span><svg aria-hidden="true"><use href="#i-out"/></svg></a></li>
+          <li><a href="https://github.com/danieltamas/bton"><img src="docs/media/apps/bton.webp" width="48" height="48" alt="" loading="lazy" decoding="async"><b>Bton</b><span>Pull requests that move themselves.</span><svg aria-hidden="true"><use href="#i-out"/></svg></a></li>
+          <li><a href="https://github.com/danieltamas/runmyjob"><img src="docs/media/apps/rmj.webp" width="48" height="48" alt="" loading="lazy" decoding="async"><b>RMJ</b><span>Run My Job: your builds and tests, on your boxes.</span><svg aria-hidden="true"><use href="#i-out"/></svg></a></li>
+          <li><a href="https://github.com/danieltamas/agencil"><img src="docs/media/apps/agencil.webp" width="48" height="48" alt="" loading="lazy" decoding="async"><b>Agencil</b><span>A council of coding agents, on your own subscriptions.</span><svg aria-hidden="true"><use href="#i-out"/></svg></a></li>
+          <li><a href="https://github.com/danieltamas/axon"><img src="docs/media/apps/axon.webp" width="48" height="48" alt="" loading="lazy" decoding="async"><b>Axon</b><span>Your coding agents, on one bus.</span><svg aria-hidden="true"><use href="#i-out"/></svg></a></li>
+          <li><a href="https://github.com/danieltamas/cloak"><img src="docs/media/apps/cloak.webp" width="48" height="48" alt="" loading="lazy" decoding="async"><b>Cloak</b><span>Keep .env secrets away from AI agents.</span><svg aria-hidden="true"><use href="#i-out"/></svg></a></li>
         </ul>
         <p class="apps-note">Kept in sync with the <a href="https://github.com/danieltamas/registry">registry</a>; the menu bar app lists the same apps under Settings, More apps.</p>
       </section>
