@@ -16,6 +16,9 @@ final class AboutModel {
     var latest: String?
     var checking = false
     var updateLog: String?
+    /// From the press until the new copy opens: the button reads "Updating..." and a second press does nothing.
+    var updating = false
+    @ObservationIgnored private var installer: Process?
     @ObservationIgnored private var nextCheck = Date.distantPast
     @ObservationIgnored private var backoff: TimeInterval = 15 * 60
 
@@ -109,7 +112,13 @@ final class AboutModel {
     /// the zip runs, swaps the app, and opens the new one. Output goes to `update.log`, opened with O_NOFOLLOW so
     /// a planted link cannot redirect it.
     func installUpdate() {
-        Task { await downloadAndInstall() }
+        guard !updating else { return }
+        updating = true
+        Task {
+            await downloadAndInstall()
+            // Still updating only while the installer runs; any earlier stop ends it.
+            if installer == nil { updating = false }
+        }
     }
 
     private func downloadAndInstall() async {
@@ -157,13 +166,21 @@ final class AboutModel {
         process.terminationHandler = { [weak self] finished in
             let status = finished.terminationStatus
             Task { @MainActor in
-                self?.updateLog = status == 0 ? "updated; the new Run.dev is opening"
-                    : "the update failed (exit \(status)); see \(logURL.path)"
+                guard status == 0 else {
+                    self?.updating = false
+                    self?.updateLog = "The update failed (exit \(status)); see \(logURL.path)"
+                    return
+                }
+                // The new bundle is in place: this copy quits and the new one opens (the installer's own `open`
+                // only re-activates this still-running copy).
+                self?.updateLog = "Updated; restarting..."
+                AppLifecycle.restart()
             }
         }
         do {
             try process.run()
-            updateLog = "installing \(arguments[1]); log in \(logURL.path)"
+            installer = process
+            updateLog = "Installing \(URL(fileURLWithPath: arguments[1]).lastPathComponent)..."
         } catch {
             updateLog = "the installer did not start: \(error.localizedDescription)"
         }

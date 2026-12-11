@@ -171,13 +171,14 @@ enum AppLifecycle {
     /// A menu bar app is never frontmost: without this, Settings opens behind every other window.
     @MainActor static func activate() { NSApp.activate(ignoringOtherApps: true) }
 
-    /// Opens a new copy of the bundle, then quits this one.
+    /// Quits, and a detached shell opens the bundle a second later, as Agencil does: by then this copy is gone, so
+    /// the bundle at this path (after an update, the new version) starts instead of this one being re-activated.
     @MainActor static func restart() {
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, _ in
-            Task { @MainActor in NSApp.terminate(nil) }
-        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "sleep 1; /usr/bin/open -n \"$1\"", "rundev-restart", Bundle.main.bundlePath]
+        guard (try? process.run()) != nil else { return }
+        NSApp.terminate(nil)
     }
 }
 

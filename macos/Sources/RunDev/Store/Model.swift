@@ -17,6 +17,13 @@ enum PanelTab: String, CaseIterable, Identifiable {
     }
 }
 
+/// A Diagnose in flight or answered.
+struct Diagnosis: Equatable {
+    enum Outcome: Equatable { case answer(String), failed(String) }
+    let service: String
+    var outcome: Outcome?
+}
+
 /// Consecutive log lines from one source, oldest first inside the group.
 struct LogGroup: Identifiable {
     let source: String

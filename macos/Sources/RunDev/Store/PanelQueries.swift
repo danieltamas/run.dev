@@ -46,7 +46,7 @@ extension AppStore {
 
     var visibleLogs: [LogItem] {
         logs.reversed().filter { line in
-            !line.text.trimmingCharacters(in: .whitespaces).isEmpty
+            !line.text.trimmingCharacters(in: .whitespaces).isEmpty && (logFocus == nil || line.source == logFocus)
                 && (filter != "errors" || line.stream == "stderr") && (matches(line.text) || matches(line.source))
         }
     }

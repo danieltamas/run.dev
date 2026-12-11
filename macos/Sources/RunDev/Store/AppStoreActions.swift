@@ -14,9 +14,41 @@ extension AppStore {
         await run(action, id: "\(action):\(project)", target: ["project": project])
     }
 
+    /// Asks Claude about the service through the daemon. It can take tens of seconds, so the card shows that it
+    /// runs, then the answer or why there is none; it never goes to the one-line error banner.
     func diagnose(_ service: ServiceItem) async {
-        await run("diagnose", id: "diagnose:\(service.id)", target: ["project": service.project, "service": service.name],
-                  args: ["question": "Why is \(service.name) \(service.status)? What should I do?"])
+        diagnosis = Diagnosis(service: service.id)
+        if demo { return }
+        let body: [String: Any] = ["type": "action", "id": "diagnose:\(service.id)", "action": "diagnose",
+                                   "target": ["project": service.project, "service": service.name],
+                                   "args": ["question": "Why is \(service.name) \(service.status)? What should I do?"]]
+        let outcome: Diagnosis.Outcome
+        do {
+            switch try await request(body) {
+            case .actionRecord(let reply):
+                if let answer = reply.action?.result?.answer {
+                    outcome = .answer(answer)
+                } else {
+                    outcome = .failed(reply.action?.reason ?? "no answer came back")
+                }
+            case .error(let error):
+                outcome = .failed(error.message ?? error.code ?? "the daemon refused diagnose")
+            default:
+                outcome = .failed("no answer came back")
+            }
+        } catch {
+            outcome = .failed("\(error)")
+        }
+        // A newer Diagnose for another service owns the card now.
+        if diagnosis?.service == service.id { diagnosis?.outcome = outcome }
+    }
+
+    /// The Logs tab with only this service's lines, as Tab on a service does in the terminal dashboard.
+    func showLogs(_ service: ServiceItem) {
+        logFocus = "service:\(service.id)"
+        filter = "all"
+        search = ""
+        tab = .logs
     }
 
     @discardableResult

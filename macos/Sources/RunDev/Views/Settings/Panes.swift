@@ -165,23 +165,72 @@ struct AboutPane: View {
 struct AboutView: View {
     let store: AppStore
 
+    private var about: AboutModel { store.about }
+    private static let repo = URL(string: "https://github.com/\(AboutModel.repo)")!
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.m) {
-            PaneHeader(symbol: "info.circle", eyebrow: "About", color: Theme.textSecondary, title: "Run.dev",
-                       detail: "The local dev environment: services, domains, HTTPS and deploys.")
-            Text(store.about.versionLine).font(.house.body).foregroundStyle(Theme.textPrimary)
-                .probeText("version-line", store.about.versionLine)
-            HStack(spacing: Space.s) {
-                if store.about.updateOffered {
-                    PillButton(title: "Update to \(store.about.latest ?? "")", symbol: "arrow.down") { store.about.installUpdate() }
-                        .probe("update")
+        VStack(alignment: .leading, spacing: Space.xxl) {
+            Bezel {
+                VStack(alignment: .leading, spacing: Space.l) {
+                    HStack(alignment: .center, spacing: Space.xl) {
+                        Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: Size.aboutIcon, height: Size.aboutIcon)
+                        VStack(alignment: .leading, spacing: Space.xs) {
+                            Text("Run.dev").font(.house.header).foregroundStyle(Theme.textPrimary)
+                            Text("Version \(AboutModel.version)").font(.house.mono).foregroundStyle(Theme.textSecondary).textSelection(.enabled)
+                                .probeText("version-line", about.versionLine)
+                            Text(standingText).font(.house.meta).foregroundStyle(standingColor).paragraph()
+                        }
+                        Spacer()
+                    }
+                    if let note = updateNote { Text(note).font(.house.meta).foregroundStyle(Theme.warn).paragraph() }
+                    if let log = about.updateLog { Text(log).font(.house.meta).foregroundStyle(Theme.textSecondary).paragraph() }
+                    HStack(spacing: Space.m) {
+                        if about.updateOffered {
+                            PillButton(title: about.updating ? "Updating..." : "Update to \(about.latest ?? "")", symbol: "arrow.down.circle",
+                                       disabled: about.updating) { about.installUpdate() }
+                                .probe("update")
+                        }
+                        AsyncPillButton(title: "Check again", symbol: "arrow.clockwise", prominent: false,
+                                        disabled: about.checking, id: "check-update", action: store.pressCheckUpdate())
+                            .probe("check-update")
+                    }
                 }
-                AsyncPillButton(title: "Check for updates", prominent: false, id: "check-update", action: store.pressCheckUpdate())
-                    .probe("check-update")
+                .padding(Space.xl)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let log = store.about.updateLog {
-                Text(log).font(.house.meta).foregroundStyle(Theme.textSecondary)
+            SettingsCard(title: "Why it exists") {
+                Text("""
+                    Every project needs its services started, its ports remembered and its domains pointed somewhere. \
+                    Run.dev keeps all of them in one place: each service on a real HTTPS .local domain, started and \
+                    watched from the menu bar or the terminal, with deploys one press away. It runs on this Mac only.
+                    """)
+                    .font(.house.body).foregroundStyle(Theme.textSecondary).paragraph()
+            }
+            SettingsCard(title: "Made by Daniel Tamas", detail: "Open source under the MIT license.") {
+                HStack(spacing: Space.m) {
+                    LinkChip(title: "Repository", url: Self.repo)
+                    LinkChip(title: "Report an issue", url: Self.repo.appendingPathComponent("issues"))
+                    LinkChip(title: "getrun.dev", url: URL(string: "https://getrun.dev")!)
+                }
             }
         }
+    }
+
+    private var standingText: String {
+        if about.checking { return "Checking for updates..." }
+        guard let latest = about.latest else { return "Could not reach GitHub for the latest release." }
+        switch about.standing {
+        case "behind": return "Run.dev \(latest) is available."
+        case "latest": return "This is the latest release."
+        default: return "Could not compare this build with \(latest)."
+        }
+    }
+
+    private var standingColor: Color { about.standing == "behind" ? Theme.accent : Theme.textTertiary }
+
+    /// Why Update is not offered although a newer release exists.
+    private var updateNote: String? {
+        guard about.standing == "behind", !about.updateOffered else { return nil }
+        return "This copy is not in Applications, so it cannot update itself. Run brew upgrade --cask rundev, or install the new version from the release page."
     }
 }

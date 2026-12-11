@@ -12,6 +12,9 @@ struct PanelView: View {
                 StatusLine(text: banner, signal: banner == AppStore.staleBanner ? .warn : .crit)
                     .probeText("banner", banner)
             }
+            if let diagnosis = store.diagnosis {
+                DiagnosisCard(diagnosis: diagnosis) { store.diagnosis = nil }
+            }
             if store.waiting {
                 WaitingState(title: store.connectionProblem ?? "Connecting to the rundev daemon")
                     .probeText("waiting", store.connectionProblem ?? "Connecting to the rundev daemon")
@@ -125,9 +128,12 @@ struct PanelList: View {
             }
         case .logs:
             if store.visibleLogs.isEmpty {
-                PanelEmpty(symbol: "text.alignleft", title: "No log lines yet", detail: "Service output shows here as it arrives.")
+                VStack(alignment: .leading, spacing: Space.s) {
+                    LogFocusChip(store: store)
+                    PanelEmpty(symbol: "text.alignleft", title: "No log lines yet", detail: "Service output shows here as it arrives.")
+                }
             } else {
-                RowStack(items: store.visibleLogGroups) { LogGroupRow(group: $0) } header: { EmptyView() }
+                RowStack(items: store.visibleLogGroups) { LogGroupRow(group: $0) } header: { LogFocusChip(store: store) }
             }
         }
     }

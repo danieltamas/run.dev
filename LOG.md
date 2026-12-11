@@ -1,5 +1,17 @@
 # run.dev release log
 
+## 0.4.4 (2026-12-11)
+
+- Update now restarts into the new version by itself. Before, the new copy
+  was installed but the old one kept running until you quit it.
+- About looks like the other apps' About: icon, version, whether it is the
+  latest, Update and Check again, and links.
+- Diagnose shows a card while Claude answers (it can take 20 seconds), then
+  the answer, which you can select and copy. It no longer lands in the
+  one-line error banner.
+- Show logs in a service's menu opens the Logs tab with only that service's
+  lines, like Tab in the terminal dashboard.
+
 ## 0.4.3 (2026-12-11)
 
 The menu bar panel, reworked after a day of use.

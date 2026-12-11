@@ -35,6 +35,7 @@ struct ServiceRow: View {
                     if service.isUp, !service.domain.isEmpty {
                         Button("Open \(service.domain)", systemImage: "safari") { store.openDomain(service.domain) }
                     }
+                    Button("Show logs", systemImage: "text.alignleft") { store.showLogs(service) }
                     Button("Open a shell with its env", systemImage: "terminal") { store.openShell(service) }
                     Button("Diagnose", systemImage: "stethoscope") { Task { await store.diagnose(service) } }
                 }

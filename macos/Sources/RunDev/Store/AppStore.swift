@@ -54,6 +54,10 @@ final class AppStore {
     var proxyLine = "Waiting for the rundev daemon"
     var starred = UserDefaults.standard.bool(forKey: "starred")
     var starring = false
+    /// The open diagnosis card: which service, and its answer once it comes.
+    var diagnosis: Diagnosis?
+    /// Set by a service's Show logs: the Logs tab shows only that source until cleared.
+    var logFocus: String?
     /// Settings kept outside the store (UserDefaults, config.yaml, login items) read this, so a write redraws them.
     var settingsRevision = 0
     let inFlight = InFlightActions()
