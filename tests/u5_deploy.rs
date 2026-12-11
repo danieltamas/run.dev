@@ -28,6 +28,24 @@ fn dirty_wrong_branch_behind_and_git_read_failure_block_deploy() {
     }
 }
 
+// Acceptance: A project with two deployable services refuses a deploy without a service and runs no step.
+#[test]
+fn multiple_services_without_target_service_refuses_deploy_and_runs_no_step() {
+    let lab = Lab::new(); lab.fifo(); lab.deploy_repo(&lab.blocking_step(), 9);
+    let mut config: Value = serde_yaml::from_slice(&fs::read(lab.config.join("projects/harbor.yaml")).unwrap()).unwrap();
+    let web = lab.root.join("web");
+    lab.git(&["clone", "--branch", "main", lab.root.join("remote.git").to_str().unwrap(), web.to_str().unwrap()]).success();
+    config["services"]["web"] = config["services"]["api"].clone();
+    config["services"]["web"]["path"] = json!(web);
+    config["services"]["web"]["subdomain"] = json!("web");
+    lab.write_config(&config); lab.daemon();
+    let out = lab.action("deploy_prepare", json!({"project":"harbor"}), json!({}), "deploy_prepare:harbor");
+    assert_eq!(out.status.code(), Some(1));
+    let error = out.json(); assert_eq!(error["code"], "preflight");
+    assert!(error["reasons"].as_array().unwrap().iter().any(|r| r["check"] == "no_deploy_config" && !r["message"].as_str().unwrap().is_empty()));
+    assert!(!lab.root.join("steps").exists(), "a refused deploy executed a step");
+}
+
 // Acceptance: `deploy_confirm` without a valid token, with an expired token, or after a new commit starts nothing.
 #[test]
 fn invalid_expired_or_changed_head_token_starts_nothing() {
@@ -47,15 +65,15 @@ fn invalid_expired_or_changed_head_token_starts_nothing() {
                 poll(|| lab.root.join("steps").exists());
                 lab.run_command(lab.command_path(std::path::Path::new("/bin/sh")).args([
                     "-c", "printf 'release\\n' > \"$1\"", "sh", lab.root.join("release.fifo").to_str().unwrap()])).success();
-                poll(|| lab.project()["deploy"]["state"] == "succeeded");
+                poll(|| lab.service()["deploy"]["state"] == "succeeded");
             }
             _ => unreachable!(),
         }
         let before = fs::read(lab.root.join("steps")).unwrap_or_default();
-        let out = lab.action("deploy_confirm", json!({"project":"harbor"}), args, "deploy:harbor");
+        let out = lab.action("deploy_confirm", json!({"project":"harbor","service":"api"}), args, "deploy:harbor/api");
         assert_eq!(out.status.code(), Some(1)); assert_eq!(out.json()["code"], "token");
         assert_eq!(fs::read(lab.root.join("steps")).unwrap_or_default(), before);
-        assert_ne!(lab.project()["deploy"]["state"], "running");
+        assert_ne!(lab.service()["deploy"]["state"], "running");
     }
 }
 
@@ -69,7 +87,7 @@ fn timed_out_step_fails_deploy_and_leaves_no_children() {
     lab.deploy_repo(&script, 1); lab.daemon(); let watcher = lab.watch(&[]);
     lab.confirm(lab.token()["token"].clone()).success();
     poll(|| lab.root.join("child.pid").exists());
-    let event = lab.event(watcher, |m| m["kind"] == "deploy" && m["deploy"]["state"] == "failed");
+    let event = lab.event(watcher, |m| m["kind"] == "deploy" && m["project"] == "harbor" && m["service"] == "api" && m["deploy"]["state"] == "failed");
     assert!(!event["msg"]["deploy"]["reason"].as_str().unwrap().is_empty());
     for file in ["deploy.pid", "child.pid"] {
         let pid: i32 = fs::read_to_string(lab.root.join(file)).unwrap().trim().parse().unwrap();
@@ -92,7 +110,7 @@ fn deploy_from_one_probe_is_running_in_second_probe() {
     let lab = Lab::new(); lab.fifo(); lab.deploy_repo(&lab.blocking_step(), 9); lab.daemon();
     let second = lab.watch(&[]); let token: Value = lab.token()["token"].clone();
     lab.confirm(token).success();
-    let event = lab.event(second, |m| m["kind"] == "deploy" && m["project"] == "harbor" && m["deploy"]["state"] == "running");
+    let event = lab.event(second, |m| m["kind"] == "deploy" && m["project"] == "harbor" && m["service"] == "api" && m["deploy"]["state"] == "running");
     assert!(event["recv_ms"].as_u64().is_some());
-    assert_eq!(lab.project()["deploy"]["state"], "running");
+    assert_eq!(lab.service()["deploy"]["state"], "running");
 }

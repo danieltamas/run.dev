@@ -1,13 +1,13 @@
 //! Two-phase deploy (U5, D10), both phases enforced here, never only in a client:
 //! `deploy_prepare` runs the preflight checks and issues a short-lived token bound to the
-//! project, branch, head commit and commit count; `deploy_confirm` spends the token after
+//! service (one URL, one repo), branch, head commit and commit count; `deploy_confirm` spends the token after
 //! re-reading the head. Any check that fails or cannot be read refuses the deploy.
 
 use super::engine::{now_ms, Engine, Reply, State};
 use super::projects;
 use crate::core::config::{DeployConfig, ProjectConfig};
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -16,6 +16,7 @@ const GIT_READ_LIMIT: Duration = Duration::from_secs(15);
 
 struct Token {
     project: String,
+    service: String,
     branch: String,
     head: String,
     commits: u64,
@@ -27,31 +28,39 @@ struct Token {
     expires_ms: u64,
 }
 
-/// Issued tokens and the last or running deploy of each project.
+/// Issued tokens and the last or running deploy of each service, keyed `project/service`.
 #[derive(Default)]
 pub struct DeployState {
     tokens: std::sync::Mutex<HashMap<String, Token>>,
     status: std::sync::Mutex<HashMap<String, Value>>,
-    /// Per project: the local day and how many deploys started on it, so "Deploys today" counts deploys,
-    /// not projects (review C37).
+    /// Per service: the local day and how many deploys started on it, so "Deploys today" counts deploys,
+    /// not services (review C37).
     today: std::sync::Mutex<HashMap<String, (chrono::NaiveDate, u64)>>,
+    /// The canonical repo folders with a deploy running. Two URLs can share one folder, and one repo never
+    /// runs two deploys at once, whichever URL started them (review 2026-12-11, finding 2).
+    repos: std::sync::Mutex<HashSet<PathBuf>>,
 }
 
 impl DeployState {
-    /// Add the project's `deploy` object to a snapshot project object, when it has one.
+    /// Add each service's `deploy` object to a snapshot project object, for the services that have one.
     pub fn attach(&self, mut project: Value) -> Value {
         let status = self.status.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(deploy) = project["name"].as_str().and_then(|n| status.get(n)) {
-            project["deploy"] = deploy.clone();
+        let name = project["name"].as_str().unwrap_or_default().to_string();
+        if let Some(services) = project["services"].as_array_mut() {
+            for service in services {
+                if let Some(deploy) = service["name"].as_str().and_then(|s| status.get(&key(&name, s))) {
+                    service["deploy"] = deploy.clone();
+                }
+            }
         }
         project
     }
 
-    /// Store the project's deploy object with `count_today` added; a deploy that starts counts once.
-    pub(super) fn set_status(&self, project: &str, mut deploy: Value) -> Value {
+    /// Store the service's deploy object with `count_today` added; a deploy that starts counts once.
+    pub(super) fn set_status(&self, key: &str, mut deploy: Value) -> Value {
         let day = chrono::Local::now().date_naive();
         let mut today = self.today.lock().unwrap_or_else(|p| p.into_inner());
-        let entry = today.entry(project.to_string()).or_insert((day, 0));
+        let entry = today.entry(key.to_string()).or_insert((day, 0));
         if entry.0 != day {
             *entry = (day, 0);
         }
@@ -60,41 +69,85 @@ impl DeployState {
         }
         deploy["count_today"] = json!(entry.1);
         drop(today);
-        self.status.lock().unwrap_or_else(|p| p.into_inner()).insert(project.to_string(), deploy.clone());
+        self.status.lock().unwrap_or_else(|p| p.into_inner()).insert(key.to_string(), deploy.clone());
         deploy
     }
 
-    fn is_running(&self, project: &str) -> bool {
-        self.status.lock().unwrap_or_else(|p| p.into_inner()).get(project).is_some_and(|d| d["state"] == "running")
+    fn repo_busy(&self, repo: &Path) -> bool {
+        self.repos.lock().unwrap_or_else(|p| p.into_inner()).contains(repo)
+    }
+
+    /// Reserve the repo for a deploy; false when another deploy holds it.
+    fn claim_repo(&self, repo: &Path) -> bool {
+        self.repos.lock().unwrap_or_else(|p| p.into_inner()).insert(repo.to_path_buf())
+    }
+
+    pub(super) fn release_repo(&self, repo: &Path) {
+        self.repos.lock().unwrap_or_else(|p| p.into_inner()).remove(repo);
+    }
+
+    fn is_running(&self, key: &str) -> bool {
+        self.status.lock().unwrap_or_else(|p| p.into_inner()).get(key).is_some_and(|d| d["state"] == "running")
     }
 }
 
-/// What a deploy of one project runs, and where.
+/// What a deploy of one service runs, and where.
 pub(super) struct Plan {
     pub config: ProjectConfig,
+    /// The service whose repo ships. Each URL is its own repo.
+    pub service: String,
     pub deploy: DeployConfig,
     pub repo: PathBuf,
     pub revision: String,
     pub script: String,
+    /// `repo` with symlinks resolved: the key of the one-deploy-per-repo reservation.
+    pub repo_id: PathBuf,
 }
 
-/// The repo is the directory of the project's first service (by name): where `./deploy.sh` lives.
-fn plan_for(project: &str) -> Result<Plan, (&'static str, String)> {
-    let file = projects::find(project).ok_or(("no_deploy_config", format!("no project {project}")))?;
-    let config = file.typed().ok_or(("no_deploy_config", format!("{project}: the project file does not parse")))?;
+/// The status, token and log key of one service's deploys.
+pub(super) fn key(project: &str, service: &str) -> String {
+    format!("{project}/{service}")
+}
+
+/// Resolve the service a deploy target names. Without `service`, only a project with exactly one
+/// service resolves: picking one of several would ship a repo nobody chose.
+fn pick_service(project: &str, config: &ProjectConfig, service: Option<&str>) -> Result<String, String> {
     let mut names: Vec<&String> = config.services.keys().collect();
     names.sort();
-    let repo = names
-        .first()
-        .map(|n| PathBuf::from(&config.services[*n].path))
-        .ok_or(("no_deploy_config", format!("{project} has no service directory to deploy from")))?;
-    let deploy = match &config.deploy {
+    match service {
+        Some(name) if config.services.contains_key(name) => Ok(name.to_string()),
+        Some(name) => Err(format!("{project} has no service {name}")),
+        None if names.len() == 1 => Ok(names[0].clone()),
+        None if names.is_empty() => Err(format!("{project} has no service to deploy")),
+        None => Err(format!(
+            "{project} has {} URLs; name the one to deploy: {}",
+            names.len(),
+            names.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(", ")
+        )),
+    }
+}
+
+fn plan_for(project: &str, service: Option<&str>) -> Result<Plan, (&'static str, String)> {
+    let file = projects::find(project).ok_or(("no_deploy_config", format!("no project {project}")))?;
+    let config = file.typed().ok_or(("no_deploy_config", format!("{project}: the project file does not parse")))?;
+    let service = pick_service(project, &config, service).map_err(|m| ("no_deploy_config", m))?;
+    let svc = &config.services[&service];
+    let repo = PathBuf::from(&svc.path);
+    let legacy = config.deploy.as_ref().filter(|_| config.services.len() == 1);
+    let deploy = match svc.deploy.as_ref().or(legacy) {
         Some(deploy) => deploy.clone(),
+        // Checked before `deploy.sh`: the legacy block may carry arguments or steps the default would drop.
+        None if config.deploy.is_some() => {
+            return Err(("no_deploy_config", format!(
+                "{project}: the project-level deploy: block cannot say which of its URLs it ships; move it under services.{service}"
+            )))
+        }
         None if repo.join("deploy.sh").is_file() => DeployConfig::default_for_deploy_script(),
-        None => return Err(("no_deploy_config", format!("{project} has no deploy: key and no ./deploy.sh"))),
+        None => return Err(("no_deploy_config", format!("{service} has no deploy: key and no ./deploy.sh"))),
     };
     let script = std::fs::read(repo.join("deploy.sh")).map(|bytes| projects::revision(&bytes)).unwrap_or_default();
-    Ok(Plan { config, deploy, repo, revision: file.revision.clone(), script })
+    let repo_id = std::fs::canonicalize(&repo).unwrap_or_else(|_| repo.clone());
+    Ok(Plan { config, service, deploy, repo, revision: file.revision.clone(), script, repo_id })
 }
 
 /// Run one read-only `git` command in `repo`. Any failure is an `Err` with the reason.
@@ -163,8 +216,10 @@ async fn preflight(engine: &Engine, project: &str, plan: &Plan) -> Result<Ready,
             reasons.push(reason("behind", format!("{branch} is {behind} commit{} behind {upstream}", if *behind == 1 { "" } else { "s" })));
         }
     }
-    if engine.deploys.is_running(project) {
-        reasons.push(reason("running", format!("a deploy of {project} is running")));
+    if engine.deploys.is_running(&key(project, &plan.service)) {
+        reasons.push(reason("running", format!("a deploy of {} is running", plan.service)));
+    } else if engine.deploys.repo_busy(&plan.repo_id) {
+        reasons.push(reason("running", format!("a deploy of another URL in {} is running", plan.repo.display())));
     }
     match state {
         Some((_, _, head, _, ahead)) if reasons.is_empty() => Ok(Ready { head, commits: ahead }),
@@ -188,7 +243,7 @@ impl Engine {
         let Some(project) = target["project"].as_str() else {
             return Reply::error("invalid", "deploy_prepare needs a project");
         };
-        let plan = match plan_for(project) {
+        let plan = match plan_for(project, target["service"].as_str()) {
             Ok(plan) => plan,
             Err((check, message)) => return preflight_error(vec![json!({"check": check, "message": message})]),
         };
@@ -206,6 +261,7 @@ impl Engine {
             token.clone(),
             Token {
                 project: project.to_string(),
+                service: plan.service.clone(),
                 branch: plan.deploy.branch.clone(),
                 head: ready.head.clone(),
                 commits: ready.commits,
@@ -215,7 +271,7 @@ impl Engine {
             },
         );
         Reply::Ok(json!({
-            "type": "deploy_prepared", "token": token, "project": project, "branch": plan.deploy.branch,
+            "type": "deploy_prepared", "token": token, "project": project, "service": plan.service, "branch": plan.deploy.branch,
             "head": ready.head, "commits": ready.commits, "steps": steps, "expires_ms": expires_ms,
         }))
     }
@@ -244,7 +300,11 @@ impl Engine {
         if now_ms() > token.expires_ms {
             return Reply::error("token", "the deploy token expired");
         }
-        let plan = match plan_for(project) {
+        // The target must resolve to the service the token was issued for: a confirm never ships another repo.
+        let plan = match plan_for(project, target["service"].as_str()) {
+            Ok(plan) if plan.service != token.service => {
+                return Reply::error("token", format!("the token is for {}, not {}", token.service, plan.service))
+            }
             Ok(plan) if plan.revision == token.revision && plan.script == token.script => plan,
             Ok(_) => return Reply::error("token", "the deploy settings changed since deploy_prepare"),
             Err((_, message)) => return Reply::error("token", message),
@@ -270,8 +330,13 @@ impl Engine {
             Ok(_) => return Reply::error("token", "the head commit changed since deploy_prepare"),
             Err(message) => return Reply::error("token", format!("cannot re-read the head commit: {message}")),
         }
-        if self.deploys.is_running(project) {
-            return Reply::error("token", format!("a deploy of {project} is already running"));
+        let status_key = key(project, &plan.service);
+        if self.deploys.is_running(&status_key) {
+            return Reply::error("token", format!("a deploy of {} is already running", plan.service));
+        }
+        // Held until the deploy ends (`spawn_deploy`); taken under the state lock, like the running check.
+        if !self.deploys.claim_repo(&plan.repo_id) {
+            return Reply::error("token", format!("a deploy of another URL in {} is running", plan.repo.display()));
         }
 
         let record = json!({
@@ -280,10 +345,10 @@ impl Engine {
         });
         state.running.insert(id.to_string(), record.clone());
         let started = json!({"state": "running", "started_ms": now_ms()});
-        let started = self.deploys.set_status(project, started);
+        let started = self.deploys.set_status(&status_key, started);
         drop(state);
         self.emit("action", json!({"action": record}));
-        self.emit("deploy", json!({"project": project, "deploy": started}));
+        self.emit("deploy", json!({"project": project, "service": plan.service, "deploy": started}));
         if let Some(engine) = self.this.upgrade() {
             engine.spawn_deploy(project.to_string(), id.to_string(), record.clone(), plan);
         }

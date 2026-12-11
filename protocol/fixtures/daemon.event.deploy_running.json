@@ -6,5 +6,6 @@
   "kind": "deploy",
   "project": "harbor",
   "seq": 419,
-  "type": "event"
+  "type": "event",
+  "service": "api"
 }

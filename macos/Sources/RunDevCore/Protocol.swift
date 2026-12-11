@@ -33,10 +33,14 @@ public struct DeployConfig: Codable, Equatable, Sendable {
 public struct ServiceConfig: Codable, Equatable, Sendable {
     public var path: String?; public var command: String?; public var port: Int?; public var subdomain: String?
     public var env: [String: String]?; public var node_version: String?
+    /// How this service's repo deploys. Each URL is its own repo.
+    public var deploy: DeployConfig?
 }
 public struct ProjectConfig: Codable, Equatable, Sendable {
     public var name: String?; public var domain: String?
-    public var services: [String: ServiceConfig]?; public var deploy: DeployConfig?
+    public var services: [String: ServiceConfig]?
+    /// Legacy (0.4.0-0.4.5): a project-level deploy, used only by a project with one service.
+    public var deploy: DeployConfig?
 }
 
 public struct DaemonHello: Codable, Equatable, Sendable {
@@ -51,16 +55,18 @@ public struct Service: Codable, Equatable, Sendable {
     public var name: String?; public var status: String?; public var pid: Int?; public var port: Int?
     public var domain: String?; public var started_ms: Int?; public var exit_code: Int?
     public var reason: String?; public var restarts: Int?
+    /// The last or running deploy of this service.
+    public var deploy: Deploy?
 }
 public struct Deploy: Codable, Equatable, Sendable {
     public var state: String?; public var started_ms: Int?; public var duration_ms: Int?
     public var exit_code: Int?; public var reason: String?
-    /// Deploys of the project that started today, local time.
+    /// Deploys of the service that started today, local time.
     public var count_today: Int?
 }
 public struct Project: Codable, Equatable, Sendable {
     public var name: String?; public var domain: String?; public var revision: String?
-    public var config: ProjectConfig?; public var services: [Service]?; public var deploy: Deploy?
+    public var config: ProjectConfig?; public var services: [Service]?
 }
 public struct PreviewService: Codable, Equatable, Sendable { public var name: String?; public var port: Int? }
 public struct ActionResult: Codable, Equatable, Sendable {
@@ -82,7 +88,8 @@ public struct Snapshot: Codable, Equatable, Sendable {
 }
 public struct ActionRecordReply: Codable, Equatable, Sendable { public var req: Int?; public var action: ActionRecord? }
 public struct DeployPrepared: Codable, Equatable, Sendable {
-    public var req: Int?; public var token: String?; public var project: String?; public var branch: String?
+    public var req: Int?; public var token: String?; public var project: String?; public var service: String?
+    public var branch: String?
     public var head: String?; public var commits: Int?; public var steps: [DeployStep]?; public var expires_ms: Int?
 }
 public struct Edited: Codable, Equatable, Sendable { public var req: Int?; public var project: String?; public var revision: String? }

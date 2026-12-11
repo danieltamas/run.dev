@@ -15,8 +15,8 @@ extension AppStore {
         { [weak self] in await self?.projectAction(action, project) }
     }
 
-    func pressDeploy(_ project: String) -> () async -> Void {
-        { [weak self] in await self?.deployPress(project) }
+    func pressDeploy(_ serviceID: String) -> () async -> Void {
+        { [weak self] in await self?.deployPress(serviceID) }
     }
 
     func pressSave() -> () async -> Void {

@@ -8,6 +8,6 @@
     }
   ],
   "seq": 420,
-  "source": "deploy:harbor",
+  "source": "deploy:harbor/api",
   "type": "event"
 }

@@ -32,14 +32,18 @@ enum ReplayCommand {
     private static func perform(_ step: [String: Any], _ store: AppStore) async -> [String: Any] {
         let row = step["row"] as? String ?? ""
         let project = row.hasPrefix("project:") ? String(row.dropFirst("project:".count)) : ""
+        // Deploy controls sit on a URL's row (`service:<project>/<service>`): each URL is its own repo.
+        let service = row.hasPrefix("service:") ? store.services.first { $0.row == row } : nil
         var title: String?
         if let control = step["press"] as? String {
             switch control {
             case "deploy":
-                await store.deployPress(project)
-                title = store.projects.first { $0.name == project }.map(store.deployTitle)
+                if let service {
+                    await store.deployPress(service.id)
+                    title = store.service(service.id).map(store.deployTitle)
+                }
             case "edit": store.openEditProject(project)
-            case "edit-deploy": store.openDeploy(project)
+            case "edit-deploy": if let service { store.openDeploy(service.project, service.name) }
             case "new-project": store.openNewProject()
             case "new-service": store.openNewService(project)
             case "save": await store.saveSheet()

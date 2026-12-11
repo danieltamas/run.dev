@@ -939,6 +939,7 @@ async fn complete_add_service(
         subdomain,
         env: HashMap::new(),
         node_version: None,
+        deploy: None,
     };
     let mut config = state.projects[proj_idx].config.clone();
     config.services.insert(svc_name.clone(), svc_config);

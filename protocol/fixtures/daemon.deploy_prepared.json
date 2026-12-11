@@ -23,5 +23,6 @@
     }
   ],
   "token": "dpt_5f1e0c9a2b7d4e8f",
-  "type": "deploy_prepared"
+  "type": "deploy_prepared",
+  "service": "api"
 }

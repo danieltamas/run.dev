@@ -3,10 +3,11 @@
   "args": {
     "token": "dpt_5f1e0c9a2b7d4e8f"
   },
-  "id": "deploy:harbor",
+  "id": "deploy:harbor/api",
   "req": 11,
   "target": {
-    "project": "harbor"
+    "project": "harbor",
+    "service": "api"
   },
   "type": "action"
 }

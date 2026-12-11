@@ -17,7 +17,7 @@ impl Lab {
         self.git(&["init", "--bare", remote.to_str().unwrap()]).success();
         self.git(&["remote", "add", "origin", remote.to_str().unwrap()]).success();
         self.git(&["push", "-u", "origin", "main"]).success();
-        config["deploy"] = json!({"branch":"main","env":"none",
+        config["services"]["api"]["deploy"] = json!({"branch":"main","env":"none",
             "steps":[{"argv":["./deploy.sh"],"timeout_s":timeout}]});
         self.write_config(&config);
     }
@@ -31,14 +31,15 @@ impl Lab {
         assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
     }
     pub fn prepare(&self) -> Output {
-        self.action("deploy_prepare", json!({"project":"harbor"}), json!({}), "deploy_prepare:harbor")
+        self.action("deploy_prepare", json!({"project":"harbor","service":"api"}), json!({}), "deploy_prepare:harbor/api")
     }
     pub fn token(&self) -> Value {
         let out = self.prepare(); out.success(); let result = out.json();
         assert_eq!(result["type"], "deploy_prepared");
+        assert_eq!(result["service"], "api");
         assert!(!result["token"].as_str().unwrap().is_empty()); result
     }
     pub fn confirm(&self, token: Value) -> Output {
-        self.action("deploy_confirm", json!({"project":"harbor"}), json!({"token":token}), "deploy:harbor")
+        self.action("deploy_confirm", json!({"project":"harbor","service":"api"}), json!({"token":token}), "deploy:harbor/api")
     }
 }

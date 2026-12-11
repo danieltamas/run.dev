@@ -136,7 +136,7 @@ enum RenderCommand {
         let sheets: [(String, (AppStore) -> Void)] = [
             ("sheet-new-project", { $0.openNewProject() }),
             ("sheet-new-service", { $0.openNewService("harbor") }),
-            ("sheet-deploy", { $0.openDeploy("harbor") }),
+            ("sheet-deploy", { $0.openDeploy("harbor", "api") }),
             ("sheet-new-project-stale", { $0.openNewProject(); $0.banner = AppStore.staleBanner }),
         ]
         for (name, open) in sheets {

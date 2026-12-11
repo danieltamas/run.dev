@@ -4,11 +4,12 @@
       "action": "deploy_confirm",
       "client": "app",
       "existing": false,
-      "id": "deploy:harbor",
+      "id": "deploy:harbor/api",
       "started_ms": 1765370000000,
       "state": "running",
       "target": {
-        "project": "harbor"
+        "project": "harbor",
+        "service": "api"
       }
     }
   ],
@@ -32,27 +33,6 @@
   "projects": [
     {
       "config": {
-        "deploy": {
-          "branch": "main",
-          "env": "service",
-          "steps": [
-            {
-              "argv": [
-                "git",
-                "push",
-                "origin",
-                "HEAD:main"
-              ],
-              "timeout_s": 120
-            },
-            {
-              "argv": [
-                "./deploy.sh"
-              ],
-              "timeout_s": 900
-            }
-          ]
-        },
         "domain": "harbor.local",
         "name": "harbor",
         "services": {
@@ -64,7 +44,28 @@
             "node_version": "22",
             "path": "/Users/demo/code/harbor/api",
             "port": 4100,
-            "subdomain": "api"
+            "subdomain": "api",
+            "deploy": {
+              "branch": "main",
+              "env": "service",
+              "steps": [
+                {
+                  "argv": [
+                    "git",
+                    "push",
+                    "origin",
+                    "HEAD:main"
+                  ],
+                  "timeout_s": 120
+                },
+                {
+                  "argv": [
+                    "./deploy.sh"
+                  ],
+                  "timeout_s": 900
+                }
+              ]
+            }
           },
           "web": {
             "command": "npm run dev",
@@ -74,12 +75,6 @@
             "subdomain": ""
           }
         }
-      },
-      "deploy": {
-        "duration_ms": 48210,
-        "exit_code": 0,
-        "started_ms": 1765366400000,
-        "state": "succeeded"
       },
       "domain": "harbor.local",
       "name": "harbor",
@@ -92,7 +87,13 @@
           "port": 4100,
           "restarts": 0,
           "started_ms": 1765369400000,
-          "status": "running"
+          "status": "running",
+          "deploy": {
+            "duration_ms": 48210,
+            "exit_code": 0,
+            "started_ms": 1765366400000,
+            "state": "succeeded"
+          }
         },
         {
           "domain": "harbor.local",

@@ -121,11 +121,11 @@ struct PanelList: View {
                 RowStack(items: store.visibleDomains) { DomainRow(store: store, service: $0) } header: { EmptyView() }
             }
         case .deploys:
-            if store.visibleDeployProjects.isEmpty {
+            if store.visibleDeployServices.isEmpty {
                 PanelEmpty(symbol: "arrow.up.circle", title: "No deploys yet",
-                           detail: "Deploy a project from its menu in the Services tab; each run shows here.")
+                           detail: "Deploy a URL from its menu in the Services tab; each run shows here.")
             } else {
-                RowStack(items: store.visibleDeployProjects) { DeployRunRow(store: store, project: $0) } header: { EmptyView() }
+                RowStack(items: store.visibleDeployServices) { DeployRunRow(store: store, service: $0) } header: { EmptyView() }
             }
         case .logs:
             if store.visibleLogGroups.isEmpty {

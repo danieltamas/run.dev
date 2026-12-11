@@ -60,7 +60,9 @@ impl Engine {
             Some(("service", rest)) => super::projects::find(&project_of(rest)).is_some_and(|f| {
                 rest.split_once('/').is_some_and(|(_, s)| f.config["services"].get(s).is_some())
             }),
-            Some(("deploy", project)) => super::projects::find(project).is_some(),
+            Some(("deploy", rest)) => super::projects::find(&project_of(rest)).is_some_and(|f| {
+                rest.split_once('/').is_some_and(|(_, s)| f.config["services"].get(s).is_some())
+            }),
             _ => false,
         }
     }

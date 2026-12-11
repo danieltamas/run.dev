@@ -1,9 +1,10 @@
 {
   "action": "deploy_prepare",
-  "id": "deploy_prepare:harbor",
+  "id": "deploy_prepare:harbor/api",
   "req": 10,
   "target": {
-    "project": "harbor"
+    "project": "harbor",
+    "service": "api"
   },
   "type": "action"
 }

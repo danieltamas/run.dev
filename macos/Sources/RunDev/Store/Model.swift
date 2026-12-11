@@ -54,7 +54,7 @@ struct LogGroup: Identifiable {
     let source: String
     var lines: [LogItem]
     var id: Int { lines.first?.id ?? 0 }
-    /// "DIGITAP/carpathlabs.ro" or "deploy ANAF": the source without its wire prefix.
+    /// "DIGITAP/carpathlabs.ro" or "deploy DIGITAP/carpathlabs.ro": the source without its wire prefix.
     var title: String {
         if source.hasPrefix("service:") { return String(source.dropFirst("service:".count)) }
         if source.hasPrefix("deploy:") { return "deploy " + source.dropFirst("deploy:".count) }
@@ -84,6 +84,10 @@ struct ServiceItem: Identifiable, Equatable {
     var reason: String?
     var cpuPermille: Int = 0
     var rssBytes: Int = 0
+    /// The last or running deploy of this URL's repo.
+    var deploy: DeployItem? = nil
+    /// Deploy steps in its config, or a `deploy.sh` in its folder (the daemon's default then).
+    var deployable = false
     var id: String { "\(project)/\(name)" }
     var row: String { "service:\(id)" }
     var isUp: Bool { status == "running" }
@@ -104,7 +108,6 @@ struct ProjectItem: Identifiable, Equatable {
     var revision: String
     var config: EditableProject
     var services: [ServiceItem]
-    var deploy: DeployItem?
     var id: String { name }
     var row: String { "project:\(name)" }
 }
@@ -144,10 +147,12 @@ struct EditableProject: Equatable {
         var subdomain = ""
         var env = ""
         var nodeVersion = ""
+        /// How this URL's repo deploys; nil when it has no deploy steps of its own.
+        var deploy: Deploy?
         var id: String { uid }
 
         init(key: String, path: String = "", command: String = "", port: String = "", subdomain: String = "",
-             env: String = "", nodeVersion: String = "", uid: String? = nil) {
+             env: String = "", nodeVersion: String = "", deploy: Deploy? = nil, uid: String? = nil) {
             self.uid = uid ?? key
             self.key = key
             self.path = path
@@ -156,6 +161,32 @@ struct EditableProject: Equatable {
             self.subdomain = subdomain
             self.env = env
             self.nodeVersion = nodeVersion
+            self.deploy = deploy
+        }
+    }
+    struct Deploy: Equatable {
+        var branch = "main"
+        var env = "none"
+        var steps: [Step] = []
+
+        init(branch: String = "main", env: String = "none", steps: [Step] = []) {
+            self.branch = branch
+            self.env = env
+            self.steps = steps
+        }
+
+        init(_ config: DeployConfig) {
+            branch = config.branch ?? "main"
+            env = config.env ?? "none"
+            steps = (config.steps ?? []).enumerated().map { index, step in
+                Step(index: index, argv: Argv.join(step.argv ?? []), timeout: String(step.timeout_s ?? 300))
+            }
+        }
+
+        var json: [String: Any] {
+            ["branch": branch, "env": env, "steps": steps.map { step in
+                ["argv": Argv.split(step.argv) ?? [], "timeout_s": Int(step.timeout) ?? 300] as [String: Any]
+            }]
         }
     }
     struct Step: Equatable, Identifiable {
@@ -168,10 +199,9 @@ struct EditableProject: Equatable {
     var name = ""
     var domain = ""
     var services: [Service] = []
-    var hasDeploy = false
-    var branch = "main"
-    var deployEnv = "none"
-    var steps: [Step] = []
+    /// Legacy (0.4.0-0.4.5) project-level deploy of a project with several URLs. It cannot say which repo it
+    /// ships, so the daemon refuses it; it is saved back unchanged until the user moves it to a URL.
+    var legacyDeploy: Deploy?
 
     init() {}
 
@@ -182,15 +212,11 @@ struct EditableProject: Equatable {
             Service(key: key, path: value.path ?? "", command: value.command ?? "",
                     port: value.port.map(String.init) ?? "", subdomain: value.subdomain ?? "",
                     env: (value.env ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "\n"),
-                    nodeVersion: value.node_version ?? "")
+                    nodeVersion: value.node_version ?? "", deploy: value.deploy.map(Deploy.init))
         }
-        if let deploy = config?.deploy {
-            hasDeploy = true
-            branch = deploy.branch ?? "main"
-            deployEnv = deploy.env ?? "none"
-            steps = (deploy.steps ?? []).enumerated().map { index, step in
-                Step(index: index, argv: Argv.join(step.argv ?? []), timeout: String(step.timeout_s ?? 300))
-            }
+        // A single-URL project's legacy block is that URL's deploy, so it moves there on the next save.
+        if let legacy = config?.deploy.map(Deploy.init) {
+            if services.count == 1, services[0].deploy == nil { services[0].deploy = legacy } else { legacyDeploy = legacy }
         }
     }
 
@@ -213,14 +239,11 @@ struct EditableProject: Equatable {
             }
             entry["env"] = env
             if !service.nodeVersion.isEmpty { entry["node_version"] = service.nodeVersion }
+            if let deploy = service.deploy { entry["deploy"] = deploy.json }
             services[service.key] = entry
         }
         object["services"] = services
-        if hasDeploy {
-            object["deploy"] = ["branch": branch, "env": deployEnv, "steps": steps.map { step in
-                ["argv": Argv.split(step.argv) ?? [], "timeout_s": Int(step.timeout) ?? 300] as [String: Any]
-            }]
-        }
+        if let legacyDeploy { object["deploy"] = legacyDeploy.json }
         return object
     }
 }
@@ -230,15 +253,23 @@ extension ProjectItem {
         name = project.name ?? ""
         domain = project.domain ?? ""
         revision = project.revision ?? "new"
-        config = EditableProject(project.config)
+        let config = EditableProject(project.config)
+        self.config = config
         services = (project.services ?? []).map { service in
-            ServiceItem(project: project.name ?? "", name: service.name ?? "", status: service.status ?? "stopped",
-                        port: service.port ?? 0, domain: service.domain ?? "", reason: service.reason)
+            let draft = config.services.first { $0.key == service.name }
+            let script = (draft?.path ?? "").isEmpty ? nil : ((draft?.path ?? "") as NSString).appendingPathComponent("deploy.sh")
+            return ServiceItem(project: project.name ?? "", name: service.name ?? "", status: service.status ?? "stopped",
+                               port: service.port ?? 0, domain: service.domain ?? "", reason: service.reason,
+                               deploy: service.deploy.map(DeployItem.init),
+                               deployable: draft?.deploy != nil || script.map(FileManager.default.fileExists) == true)
         }
-        deploy = project.deploy.map {
-            DeployItem(state: $0.state ?? "", startedMs: $0.started_ms, durationMs: $0.duration_ms, reason: $0.reason,
-                       countToday: $0.count_today)
-        }
+    }
+}
+
+extension DeployItem {
+    init(_ deploy: Deploy) {
+        self.init(state: deploy.state ?? "", startedMs: deploy.started_ms, durationMs: deploy.duration_ms,
+                  reason: deploy.reason, countToday: deploy.count_today)
     }
 }
 
@@ -303,8 +334,10 @@ extension EditableProject {
         if let bad = services.first(where: { !$0.port.isEmpty && UInt16($0.port.trimmingCharacters(in: .whitespaces)) == nil }) {
             return "the port of \(bad.key) must be a number from 0 to 65535"
         }
-        if hasDeploy, let step = steps.first(where: { Argv.split($0.argv) == nil }) {
-            return "step \(step.index + 1) has an unclosed quote or a trailing backslash"
+        for service in services {
+            if let step = service.deploy?.steps.first(where: { Argv.split($0.argv) == nil }) {
+                return "deploy step \(step.index + 1) of \(service.key) has an unclosed quote or a trailing backslash"
+            }
         }
         return nil
     }

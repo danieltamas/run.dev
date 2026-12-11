@@ -1,5 +1,5 @@
 //! Running a confirmed deploy: each step in its own process group, its output streamed on the
-//! `deploy:<project>` log source, and a timeout that kills the whole group and fails the deploy
+//! `deploy:<project>/<service>` log source, and a timeout that kills the whole group and fails the deploy
 //! even when the step would then exit 0.
 
 use super::deploy::Plan;
@@ -24,7 +24,8 @@ impl Engine {
     pub(super) fn spawn_deploy(self: &Arc<Self>, project: String, id: String, mut record: Value, plan: Plan) {
         let engine = self.clone();
         tokio::spawn(async move {
-            let source = format!("deploy:{project}");
+            let status_key = super::deploy::key(&project, &plan.service);
+            let source = format!("deploy:{status_key}");
             engine.logs.clear(&source);
             let started_ms = now_ms();
             let mut outcome: Result<i32, StepFailure> = Ok(0);
@@ -59,29 +60,28 @@ impl Engine {
                 }
             }
             engine.record_log(&source, "system", finished_ms, &format!("deploy {}", deploy["state"].as_str().unwrap_or("ended")));
-            let deploy = engine.deploys.set_status(&project, deploy);
+            let deploy = engine.deploys.set_status(&status_key, deploy);
             record["state"] = json!(if outcome.is_ok() { "done" } else { "failed" });
             record["finished_ms"] = json!(finished_ms);
             if let Some(reason) = deploy.get("reason") {
                 record["reason"] = reason.clone();
             }
             engine.state.lock().await.running.remove(&id);
-            engine.emit("deploy", json!({"project": project, "deploy": deploy}));
+            engine.deploys.release_repo(&plan.repo_id);
+            engine.emit("deploy", json!({"project": project, "service": plan.service, "deploy": deploy}));
             engine.emit("action", json!({"action": record}));
         });
     }
 }
 
-/// `deploy.env: service`: the env merge of the deploy directory (`.env`, YAML of the first
-/// service, Cloak). Otherwise only the tool search path. Cloak values come back for redaction.
+/// `deploy.env: service`: the env merge of the deployed service (`.env`, its YAML env, Cloak).
+/// Otherwise only the tool search path. Cloak values come back for redaction.
 fn step_env(plan: &Plan) -> Result<(HashMap<String, String>, Vec<String>), String> {
     let mut env = HashMap::from([("PATH".to_string(), crate::core::tools::search_path())]);
     if plan.deploy.env != "service" {
         return Ok((env, vec![]));
     }
-    let mut names: Vec<&String> = plan.config.services.keys().collect();
-    names.sort();
-    let yaml_env = names.first().map(|n| plan.config.services[*n].env.clone()).unwrap_or_default();
+    let yaml_env = plan.config.services.get(&plan.service).map(|s| s.env.clone()).unwrap_or_default();
     let (vars, secrets, cloak_error) = crate::core::process::resolve_service_env_with_secrets(&plan.repo, &yaml_env);
     if let Some(error) = cloak_error {
         return Err(format!("Cloak values not loaded, the deploy did not start: {error}"));

@@ -103,13 +103,13 @@ cd run.dev && make install
 
 ```bash
 rundev                      # Open TUI dashboard
-rundev up [project]         # Start project(s)
-rundev down [project]       # Stop project(s)
+rundev up [url|project]     # Start one URL (digitap.eu), a project's URLs, or everything
+rundev down [url|project]   # Stop one URL, a project's URLs, or everything
 rundev status               # Quick status check (no TUI)
 rundev list                 # List all projects and services
-rundev logs <project/svc>   # Last log lines (or deploy:<project> for a deploy log)
-rundev shell <project/svc>  # Shell in the service dir with its env (.env, YAML, Cloak)
-rundev deploy <project>     # Show what ships, then confirm with "y" (needs a terminal)
+rundev logs <url>            # Last log lines (or deploy:<url> for its deploy log)
+rundev shell <url>           # Shell in the URL's folder with its env (.env, YAML, Cloak)
+rundev deploy <url>          # Deploy that URL's repo: show what ships, confirm with "y" (needs a terminal)
 rundev preview <project> <branch> <path>  # Run a worktree at <branch>.<domain> on free ports
 rundev preview-stop <project> <branch>   # Stop that preview
 rundev remove <project>     # Delete a project config
@@ -155,7 +155,7 @@ output; `rundev shell` resolves them in its own process.
 | `l` / `Tab` | Toggle log panel |
 | `c` / `y` | Copy the selected service's logs to the clipboard |
 | `t` | Shell in the service directory with its env (`rundev shell`) |
-| `d` | Deploy the selected project: first press shows what ships, second press confirms |
+| `d` | Deploy the selected URL (each URL is its own repo): first press shows what ships, second press confirms |
 | `Delete` / `Backspace` | Delete the selected project or service (asks first) |
 | `/` | Ask Claude a question |
 | `q` | Quit: `l` leaves everything running, `s` stops everything |

@@ -25,6 +25,10 @@ pub struct ServiceConfig {
     /// The command is wrapped with `. "$NVM_DIR/nvm.sh" && nvm use <version>`.
     #[serde(default)]
     pub node_version: Option<String>,
+    /// How `deploy_prepare` / `deploy_confirm` ship this service's repo. Each URL is its own repo,
+    /// so the deploy belongs to the service, never to the project that groups the URLs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy: Option<DeployConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,8 +36,8 @@ pub struct ProjectConfig {
     pub name: String,
     pub domain: String,
     pub services: HashMap<String, ServiceConfig>,
-    /// How `deploy_prepare` / `deploy_confirm` ship this project (U5). Kept on save so the TUI
-    /// never drops a deploy block it does not edit.
+    /// Legacy (0.4.0-0.4.5): a project-level deploy block. It applies only when the project has exactly
+    /// one service; with more it is refused, because it cannot say which repo it ships. Kept on save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deploy: Option<DeployConfig>,
     #[serde(skip)]
@@ -245,6 +249,7 @@ mod tests {
             subdomain: subdomain.to_string(),
             env: HashMap::new(),
             node_version: None,
+            deploy: None,
         }
     }
 

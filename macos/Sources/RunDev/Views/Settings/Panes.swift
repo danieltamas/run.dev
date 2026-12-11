@@ -60,23 +60,31 @@ struct DeployPane: View {
 
     var body: some View {
         PaneHeader(symbol: "arrow.up.circle", eyebrow: "Deploy", color: Theme.accent, title: "Deploy",
-                   detail: "Steps run in the project's repo, one after another, each with its own timeout.")
+                   detail: "Each URL is its own repo. Its steps run there, one after another, each with its own timeout.")
         ForEach(store.projects) { project in
-            SettingsCard(title: project.name, detail: project.config.hasDeploy
-                         ? "\(project.config.branch), env \(project.config.deployEnv)" : "No deploy steps") {
-                ChipButton(title: project.config.hasDeploy ? "Edit" : "Add deploy", symbol: "slider.horizontal.3") {
-                    store.openDeploy(project.name)
-                }
-                .probe("edit-deploy", row: project.row)
-            } content: {
-                VStack(alignment: .leading, spacing: Space.xs) {
-                    ForEach(project.config.steps) { step in
-                        SettingsRow(title: step.argv, detail: "timeout \(step.timeout) s") { EmptyView() }
-                            .probe("step-\(step.index)", row: project.row, role: "row", binding: "deploy.steps.*")
+            ForEach(project.config.services) { draft in
+                let row = "service:\(project.name)/\(draft.key)"
+                SettingsCard(title: draft.key, detail: deployDetail(project, draft)) {
+                    ChipButton(title: draft.deploy == nil ? "Add steps" : "Edit", symbol: "slider.horizontal.3") {
+                        store.openDeploy(project.name, draft.key)
+                    }
+                    .probe("edit-deploy", row: row)
+                } content: {
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        ForEach(draft.deploy?.steps ?? []) { step in
+                            SettingsRow(title: step.argv, detail: "timeout \(step.timeout) s") { EmptyView() }
+                                .probe("step-\(step.index)", row: row, role: "row", binding: "services.*.deploy.steps.*")
+                        }
                     }
                 }
             }
         }
+    }
+
+    private func deployDetail(_ project: ProjectItem, _ draft: EditableProject.Service) -> String {
+        if let deploy = draft.deploy { return "\(project.name) - \(deploy.branch), env \(deploy.env)" }
+        let deployable = project.services.first { $0.name == draft.key }?.deployable ?? false
+        return "\(project.name) - " + (deployable ? "./deploy.sh from main" : "No deploy steps")
     }
 }
 

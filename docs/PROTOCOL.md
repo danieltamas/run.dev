@@ -98,9 +98,9 @@ Client: `{"type":"hello","protocol":{"major":1,"minor":0},"client":"tui","versio
 - `projects`: every project, each with:
   - `name`, `domain`, `revision`, `config` (the project file as data, see below).
   - `services`: one per service: `name`, `status`, `pid`, `port`, `domain`, `started_ms`,
-    `exit_code`, `reason`, `restarts`.
-  - `deploy`: the last or running deploy: `state`, `started_ms`, `duration_ms`, `exit_code`,
-    `reason`.
+    `exit_code`, `reason`, `restarts`, and `deploy`: the last or running deploy of that service:
+    `state`, `started_ms`, `duration_ms`, `exit_code`, `reason`, `count_today`. Each service is one URL
+    with its own repo, so deploys belong to services; a project only groups the URLs of one company.
 - `actions`: the actions that are still running (see "Actions").
 
 `status` is one of `stopped`, `starting`, `running`, `crashed`, `restarting`.
@@ -115,14 +115,16 @@ the daemon.
 
 ```
 name, domain,
-services: { <service>: { path, command, port, subdomain, env, node_version } },
-deploy: { branch, env, steps: [ { argv: [..], timeout_s } ] }
+services: { <service>: { path, command, port, subdomain, env, node_version,
+                         deploy: { branch, env, steps: [ { argv: [..], timeout_s } ] } } },
+deploy: { .. }   # legacy (0.4.0-0.4.5): used only when the project has exactly one service
 ```
 
 - `env` here is the literal `env:` map from the YAML file, which the owner writes and edits in
   Settings. It crosses the socket. Resolved env never crosses: values from `.env` files, from
   `cloak export`, or from the process environment never appear in any message, file or log.
-- `deploy.env` is `service` (steps get the service env merge) or `none`.
+- `services.*.deploy.env` is `service` (steps get that service's env merge) or `none`. A service with no
+  `deploy` key and a `deploy.sh` in its folder deploys with `git push origin HEAD:main` then `./deploy.sh`.
 - `revision` is `sha256:` followed by the first 16 hex digits of the SHA-256 of the file bytes. A hand
   edit changes the revision, so an edit made against the old one returns `stale`.
 
@@ -147,7 +149,7 @@ scan processes (U6).
 | `project_removed` | `name` | `event-project-removed.json` |
 | `clients` | `clients` (the full list) | `event-clients.json` |
 | `action` | `action` (the action record) | `event-action.json` |
-| `deploy` | `project`, `deploy` (the snapshot deploy object) | `event-deploy.json` |
+| `deploy` | `project`, `service`, `deploy` (the snapshot service deploy object) | `event-deploy.json` |
 | `log` | `source`, `lines`; only to subscribers of `logs:<source>` | `event-log.json` |
 | `resources` | `services`: `id`, `cpu_permille`, `rss_bytes` | `event-resources.json` |
 | `proxy` | `proxy` (the snapshot proxy object) | `event-proxy.json` |
@@ -157,7 +159,7 @@ scan processes (U6).
 
 ## Logs
 
-A log source is `service:<project>/<service>` or `deploy:<project>`.
+A log source is `service:<project>/<service>` or `deploy:<project>/<service>`.
 
 - `get_logs` (`source`, `tail`) returns `logs` with `lines`. Each line has `ts_ms`, `stream` (`stdout`,
   `stderr`, `system`) and `text`.
@@ -188,25 +190,29 @@ A log source is `service:<project>/<service>` or `deploy:<project>`.
 | `remove_project` | project | - | |
 | `clean` | - | - | Hosts block, state, every service |
 | `setup_check` | - | - | `result`: `helper` (`current`, `outdated`, `missing`), `mkcert` (bool), `certificates` (`domain`, `expires`); never runs sudo |
-| `deploy_prepare` | project | - | Reply `deploy_prepared` |
-| `deploy_confirm` | project | `token` | Starts the deploy; action id `deploy:<project>` |
+| `deploy_prepare` | project, service | - | Reply `deploy_prepared`; `service` may be left out only when the project has one service |
+| `deploy_confirm` | project, service | `token` | Starts the deploy; action id `deploy:<project>/<service>` |
 | `preview` | project | `path`, `branch` | Reply `action_record` with `result.domain` and `result.services` |
 | `preview_stop` | project | `branch` | |
 
 ## Deploy
 
 1. `deploy_prepare` runs the preflight checks: clean tree, current branch is `deploy.branch`, branch
-   not behind its remote, no running deploy of the project. A check that fails or cannot be read
+   not behind its remote, no running deploy of the service. A check that fails or cannot be read
    refuses with `error` code `preflight` and `reasons` (`check`, `message`). `check` is one of
    `clean_tree`, `branch`, `behind`, `running`, `git_read`, `no_deploy_config`.
-2. Success returns `deploy_prepared` (fixture `deploy-prepared.json`): `token`, `project`, `branch`,
+2. Success returns `deploy_prepared` (fixture `deploy-prepared.json`): `token`, `project`, `service`, `branch`,
    `head`, `commits` (commits ahead of the remote), `steps`, `expires_ms` (absolute). The token is
-   valid for 10 s and bound to project, branch, head, commit count and the project file revision (which
-   holds the steps, the env policy and the repo).
+   valid for 10 s and bound to project, service, branch, head, commit count and the project file revision (which
+   holds the steps, the env policy and the repo). A client confirms only when `service` is the one it
+   asked for: a daemon that does not echo it (0.4.5 and older) deploys per project.
 3. `deploy_confirm` with `args.token`. The daemon re-reads the head commit, the working tree and the
    checked-out branch. A missing, unknown, expired or used token, a changed head, project file or
-   branch, or a dirty tree refuses with `error` code `token` and starts nothing.
-4. The deploy streams on `deploy:<project>` and ends with `event` kind `deploy`.
+   branch, a dirty tree, or a target that resolves to another service refuses with `error` code `token`
+   and starts nothing.
+4. The deploy streams on `deploy:<project>/<service>` and ends with `event` kind `deploy`.
+5. `deploy_prepare` without `service` on a project with several services, or a legacy project-level
+   `deploy` block on such a project, refuses with check `no_deploy_config` and names the services.
 
 ## Edits
 
@@ -363,7 +369,8 @@ TUI (U3):
   first service by name.
 - Key to daemon action, observed through `RUNDEV_ACTION_LOG`: `s` `start`, `x` `stop`, `r` `restart`,
   `f` `fix`, `Q` `stop_all`, `/` then text then `Enter` `diagnose` with `args.question`. The deploy key
-  `d`: first press `deploy_prepare`, second press within the token life `deploy_confirm`.
+  `d` deploys the selected service (a project row only when the project has one service): first press
+  `deploy_prepare`, second press within the token life `deploy_confirm`.
 - Keys with no daemon action: `j`, `k`, `Enter`, `l`, `c`, `y`, `a` (opens the wizard; `Esc` closes it
   with no action). With `RUNDEV_NO_SYSTEM=1`, `c` and `y` write the clipboard text to
   `$RUNDEV_HOME/clipboard.txt` instead of the system clipboard.
@@ -376,7 +383,7 @@ TUI (U3):
 App (U9, U10):
 
 - Every manifest control may carry `binding`: the project YAML key it edits, as a dotted path with `*`
-  for a map key or list index (`name`, `domain`, `services.*.port`, `deploy.steps.*.argv`).
+  for a map key or list index (`name`, `domain`, `services.*.port`, `services.*.deploy.steps.*.argv`).
   Every key of the project config in "Project config and revision" has at least one bound control in
   the renders `settings-projects`, `sheet-new-project`, `sheet-new-service`, `settings-deploy` or
   `sheet-deploy`.
@@ -393,7 +400,7 @@ App (U9, U10):
     next starts, so a `signal_file` after `edit` tells the test the sheet is open with the revision it
     loaded.
   The replay file has the same envelope as the output: `{"steps":[...]}`.
-  The Deploy control id is `deploy` with row `project:<name>`. The project edit control is `edit`
+  The Deploy control id is `deploy` with row `service:<project>/<service>`. The project edit control is `edit`
   with row `project:<name>`; the sheet save control is `save`.
 - A save refused as `stale` shows the banner `changed in the terminal dashboard, reloaded` and keeps
   the sheet open.

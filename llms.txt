@@ -59,16 +59,16 @@ Requirements: Rust toolchain. No Node, Python, Docker, or external certificate t
 ## CLI commands
 
 - `rundev` — open the TUI dashboard
-- `rundev up [project]` — start project(s) and open dashboard
-- `rundev down [project]` — stop project(s)
+- `rundev up [url|project]` - start one URL (`digitap.eu`), every URL of a project, or everything
+- `rundev down [url|project]` - stop one URL, every URL of a project, or everything
 - `rundev status` — quick status check
 - `rundev list` — list all projects and services
 - `rundev doctor` — health check (ports, certs, hosts, helper, redirect routing)
 - `rundev clean` — stop everything, remove /etc/hosts entries
 - `rundev setup` — install privileged helper + port forwarding + login unit
-- `rundev logs <project/svc>` — last log lines (or `deploy:<project>` for a deploy log)
-- `rundev shell <project/svc>` — shell in the service directory with its env (.env, YAML, Cloak)
-- `rundev deploy <project>` — show what ships, then confirm with "y"
+- `rundev logs <url>` - last log lines (or `deploy:<url>` for its deploy log)
+- `rundev shell <url>` - shell in the URL's folder with its env (.env, YAML, Cloak)
+- `rundev deploy <url>` - deploy that URL's repo: show what ships, then confirm with "y". Each URL is its own repo; a project only groups URLs
 - `rundev preview <project> <branch> <path>` - run a worktree at `<branch>.<domain>` on free ports; `rundev preview-stop <project> <branch>` stops it
 - `rundev remove <project>` — delete a project config
 - `rundev daemon` — the background engine (started at login and by any command)

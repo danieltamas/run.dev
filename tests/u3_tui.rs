@@ -63,7 +63,10 @@ fn every_readme_shortcut_preserves_its_daemon_action() {
     let actions = tui_actions(&lab);
     assert_eq!(actions.iter().map(|a| a["action"].as_str().unwrap()).collect::<Vec<_>>(),
         ["deploy_prepare", "deploy_confirm"]);
-    for action in actions { assert_eq!(action["target"]["project"], "harbor"); }
+    for action in actions {
+        assert_eq!(action["target"]["project"], "harbor");
+        assert_eq!(action["target"]["service"], "api");
+    }
 }
 
 // Acceptance: A service started by another client appears in the TUI in under 100 ms.

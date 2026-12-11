@@ -25,7 +25,7 @@ enum DemoStore {
             // A crashed service has no process to measure.
             store.projects[0].services[1].cpuPermille = 0
             store.projects[0].services[1].rssBytes = 0
-            store.projects[0].deploy = DeployItem(state: "succeeded", startedMs: Int(now.timeIntervalSince1970 * 1000), durationMs: 41_000)
+            store.projects[0].services[0].deploy = DeployItem(state: "succeeded", startedMs: Int(now.timeIntervalSince1970 * 1000), durationMs: 41_000)
             store.logs = logs("harbor/api")
         case .stress:
             store.waiting = false
@@ -38,7 +38,7 @@ enum DemoStore {
                 item.services[index].status = "crashed"
                 item.services[index].reason = String(reason)
             }
-            item.deploy = DeployItem(state: "failed", reason: String(reason))
+            item.services[0].deploy = DeployItem(state: "failed", reason: String(reason))
             store.projects = [item]
             store.logs = logs("\(name)/api").map { var line = $0; line.text = String(reason); return line }
         }
@@ -55,13 +55,12 @@ enum DemoStore {
             EditableProject.Service(key: "web", path: "/Users/you/code/\(name)/web", command: "npm run dev", port: "5173", subdomain: ""),
         ]
         if deploy {
-            config.hasDeploy = true
-            config.steps = [EditableProject.Step(index: 0, argv: "./deploy.sh production", timeout: "600")]
+            config.services[0].deploy = EditableProject.Deploy(steps: [EditableProject.Step(index: 0, argv: "./deploy.sh production", timeout: "600")])
         }
         let services = config.services.map { service in
             ServiceItem(project: name, name: service.key, status: "running", port: Int(service.port) ?? 0,
                         domain: service.subdomain.isEmpty ? domain : "\(service.subdomain).\(domain)",
-                        cpuPermille: 23, rssBytes: 182_000_000)
+                        cpuPermille: 23, rssBytes: 182_000_000, deployable: service.deploy != nil)
         }
         return ProjectItem(name: name, domain: domain, revision: "sha256:0000000000000000", config: config, services: services)
     }

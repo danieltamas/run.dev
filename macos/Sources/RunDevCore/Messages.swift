@@ -59,7 +59,7 @@ public struct ProjectEvent: Codable, Equatable, Sendable { public var project: P
 public struct ProjectRemovedEvent: Codable, Equatable, Sendable { public var name: String? }
 public struct ClientsEvent: Codable, Equatable, Sendable { public var clients: [ClientInfo]? }
 public struct ActionEvent: Codable, Equatable, Sendable { public var action: ActionRecord? }
-public struct DeployEvent: Codable, Equatable, Sendable { public var project: String?; public var deploy: Deploy? }
+public struct DeployEvent: Codable, Equatable, Sendable { public var project: String?; public var service: String?; public var deploy: Deploy? }
 public struct LogEvent: Codable, Equatable, Sendable { public var source: String?; public var lines: [LogLine]? }
 public struct ResourcesEvent: Codable, Equatable, Sendable { public var services: [ResourceFigure]? }
 public struct ProxyEvent: Codable, Equatable, Sendable { public var proxy: Proxy? }

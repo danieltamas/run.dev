@@ -12,6 +12,7 @@ use std::path::PathBuf;
 /// A prepared deploy waiting for the second `d` press.
 pub struct PendingDeploy {
     pub project: String,
+    pub service: String,
     pub token: String,
     pub expires_ms: u64,
 }
@@ -93,15 +94,24 @@ fn project_view(project: &Value, previous: Option<ProjectView>) -> Option<Projec
 impl AppState {
     /// Fold one daemon message into the state.
     pub fn apply_daemon_message(&mut self, message: &Value) {
-        let order_before: Vec<String> = self.projects.iter().map(|p| p.config.name.clone()).collect();
+        let order_before: Vec<String> = self
+            .projects
+            .iter()
+            .map(|p| p.config.name.clone())
+            .collect();
         self.apply_daemon_message_inner(message);
         // Another client added or removed a project: a dialog holding a list position could now edit the wrong
         // project, so it closes (review C2).
         if self.wizard.holds_project_index()
-            && !self.projects.iter().map(|p| &p.config.name).eq(order_before.iter())
+            && !self
+                .projects
+                .iter()
+                .map(|p| &p.config.name)
+                .eq(order_before.iter())
         {
             self.wizard = crate::app::WizardState::Inactive;
-            self.run_message = Some("projects changed in another window; open the dialog again".to_string());
+            self.run_message =
+                Some("projects changed in another window; open the dialog again".to_string());
         }
     }
 
@@ -111,15 +121,23 @@ impl AppState {
             "event" => self.apply_event(message),
             "deploy_prepared" if message["req"].as_u64() == self.deploy_prepare_req => {
                 self.deploy_prepare_req = None;
+                // A daemon that does not echo the service (0.4.5 and older) deploys per project: never confirm.
+                let Some(service) = message["service"].as_str() else {
+                    self.error_message = Some(
+                        "the running daemon is too old to deploy one URL - restart it".to_string(),
+                    );
+                    return;
+                };
                 let head = message["head"].as_str().unwrap_or_default();
                 self.pending_deploy = Some(PendingDeploy {
                     project: message["project"].as_str().unwrap_or_default().to_string(),
+                    service: service.to_string(),
                     token: message["token"].as_str().unwrap_or_default().to_string(),
                     expires_ms: message["expires_ms"].as_u64().unwrap_or(0),
                 });
                 self.run_message = Some(format!(
                     "deploy {}: branch {} @ {}, {} commit(s) - press [d] again to confirm",
-                    message["project"].as_str().unwrap_or("?"),
+                    service,
                     message["branch"].as_str().unwrap_or("?"),
                     &head[..head.len().min(8)],
                     message["commits"]
@@ -255,7 +273,10 @@ impl AppState {
                 let deploy = &event["deploy"];
                 let mut text = format!(
                     "deploy {}: {}",
-                    event["project"].as_str().unwrap_or("?"),
+                    event["service"]
+                        .as_str()
+                        .or(event["project"].as_str())
+                        .unwrap_or("?"),
                     deploy["state"].as_str().unwrap_or("?")
                 );
                 if let Some(reason) = deploy["reason"].as_str() {
@@ -382,29 +403,46 @@ impl AppState {
         Some(link.action(action, target, args))
     }
 
-    /// The `d` key: the first press prepares, the second (while the token lives) confirms.
+    /// The `d` key: the first press prepares, the second (while the token lives) confirms. It deploys the
+    /// selected URL; on a project row only when the project has one URL, since each URL is its own repo.
     pub fn deploy_key(&mut self) {
-        let Some(project) = self
-            .projects
-            .get(self.selected_project)
-            .map(|p| p.config.name.clone())
-        else {
+        let Some(project) = self.projects.get(self.selected_project) else {
             return;
         };
+        let name = project.config.name.clone();
+        let service = match self
+            .selection_target()
+            .and_then(|t| t["service"].as_str().map(str::to_string))
+        {
+            Some(service) => service,
+            None if project.config.services.len() == 1 => project
+                .config
+                .services
+                .keys()
+                .next()
+                .cloned()
+                .unwrap_or_default(),
+            None => {
+                self.run_message = Some(format!(
+                    "{name} has {} URLs - select the one to deploy",
+                    project.config.services.len()
+                ));
+                return;
+            }
+        };
+        let target = json!({"project": name, "service": service});
         if let Some(pending) = self.pending_deploy.take() {
-            if pending.project == project && now_ms() < pending.expires_ms {
-                self.send_action(
-                    "deploy_confirm",
-                    json!({"project": project}),
-                    json!({"token": pending.token}),
-                );
-                self.run_message = Some(format!("deploying {project}..."));
+            if pending.project == name
+                && pending.service == service
+                && now_ms() < pending.expires_ms
+            {
+                self.send_action("deploy_confirm", target, json!({"token": pending.token}));
+                self.run_message = Some(format!("deploying {service}..."));
                 return;
             }
         }
-        self.deploy_prepare_req =
-            self.send_action("deploy_prepare", json!({"project": project}), Value::Null);
-        self.run_message = Some(format!("checking {project} before deploy..."));
+        self.deploy_prepare_req = self.send_action("deploy_prepare", target, Value::Null);
+        self.run_message = Some(format!("checking {service} before deploy..."));
     }
 
     /// Save a project file through the daemon, against the revision this TUI last saw.

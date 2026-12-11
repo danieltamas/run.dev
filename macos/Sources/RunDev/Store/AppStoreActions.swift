@@ -7,11 +7,51 @@ extension AppStore {
     // MARK: Service and project actions
 
     func serviceAction(_ action: String, _ service: ServiceItem) async {
-        await run(action, id: "\(action):\(service.id)", target: ["project": service.project, "service": service.name])
+        let before = pending(action, ids: [service.id])
+        let record = await run(action, id: "\(action):\(service.id)", target: ["project": service.project, "service": service.name])
+        if record == nil || record?.state == "failed" { restore(before) }
     }
 
     func projectAction(_ action: String, _ project: String) async {
-        await run(action, id: "\(action):\(project)", target: ["project": project])
+        let ids = projects.first { $0.name == project }?.services.map(\.id) ?? []
+        let before = pending(action, ids: ids)
+        let record = await run(action, id: "\(action):\(project)", target: ["project": project])
+        if record == nil || record?.state == "failed" { restore(before) }
+    }
+
+    /// Show the press at once: the daemon's event can take seconds (a dev server boots before it answers), and a row
+    /// that does not change looks ignored. Returns the statuses it replaced, so a refused action can put them back.
+    private func pending(_ action: String, ids: [String]) -> [String: String] {
+        let shown: String? = switch action {
+        case "start", "start_project": "starting"
+        case "restart": "restarting"
+        case "stop", "stop_project": "stopping"
+        default: nil
+        }
+        guard let shown, !demo else { return [:] }
+        var before: [String: String] = [:]
+        for p in projects.indices {
+            for s in projects[p].services.indices where ids.contains(projects[p].services[s].id) {
+                let status = projects[p].services[s].status
+                // Starting what runs, or stopping what is stopped, changes nothing on the daemon either.
+                if (shown == "starting" && status == "running") || (shown == "stopping" && status == "stopped") { continue }
+                before[projects[p].services[s].id] = status
+                projects[p].services[s].status = shown
+            }
+        }
+        return before
+    }
+
+    /// Put back statuses the daemon never changed, unless an event already replaced the pending one.
+    private func restore(_ before: [String: String]) {
+        for p in projects.indices {
+            for s in projects[p].services.indices {
+                let service = projects[p].services[s]
+                if let status = before[service.id], ["starting", "restarting", "stopping"].contains(service.status) {
+                    projects[p].services[s].status = status
+                }
+            }
+        }
     }
 
     /// Asks Claude about the service through the daemon. It can take tens of seconds, so the card shows that it
@@ -73,44 +113,59 @@ extension AppStore {
         return nil
     }
 
-    // MARK: Deploy, two presses
+    // MARK: Deploy, two presses, one URL at a time
 
-    /// The Deploy pill title for a project: what the next press does.
-    func deployTitle(_ project: ProjectItem) -> String {
-        if project.deploy?.state == "running" { return "Deploying..." }
-        if let title = deployTitles[project.name], let token = deployTokens[project.name], token.expires > Date() { return title }
+    /// The service with this id (`project/service`) and where it sits in `projects`.
+    private func serviceIndex(_ id: String) -> (project: Int, service: Int)? {
+        for (p, project) in projects.enumerated() {
+            if let s = project.services.firstIndex(where: { $0.id == id }) { return (p, s) }
+        }
+        return nil
+    }
+
+    func service(_ id: String) -> ServiceItem? {
+        serviceIndex(id).map { projects[$0.project].services[$0.service] }
+    }
+
+    /// The Deploy pill title for a URL: what the next press does.
+    func deployTitle(_ service: ServiceItem) -> String {
+        if service.deploy?.state == "running" { return "Deploying..." }
+        if let title = deployTitles[service.id], let token = deployTokens[service.id], token.expires > Date() { return title }
         return "Deploy"
     }
 
-    /// First press: preflight and a 10 s token. Second press within the token's life: confirm. A press while
-    /// the deploy runs starts nothing.
     /// Drops a prepared deploy: the confirm pill goes away and the token is never used.
-    func cancelDeploy(_ name: String) {
-        deployTokens[name] = nil
-        deployTitles[name] = nil
+    func cancelDeploy(_ id: String) {
+        deployTokens[id] = nil
+        deployTitles[id] = nil
     }
 
-    func deployPress(_ name: String) async {
-        guard let project = projects.first(where: { $0.name == name }) else { return }
-        if project.deploy?.state == "running" { return }
-        if let token = deployTokens[name], token.expires > Date() {
-            deployTokens[name] = nil
-            deployTitles[name] = nil
-            markDeployRunning(name)
-            if let record = await runDeployConfirm(name, token: token.token), record.state == "failed" {
-                markDeployFailed(name, record.reason)
+    /// First press: preflight and a 10 s token. Second press within the token's life: confirm. A press while
+    /// the deploy runs starts nothing. `id` is the service id: each URL is its own repo.
+    func deployPress(_ id: String) async {
+        guard let service = service(id) else { return }
+        if service.deploy?.state == "running" { return }
+        let target = ["project": service.project, "service": service.name]
+        if let token = deployTokens[id], token.expires > Date() {
+            deployTokens[id] = nil
+            deployTitles[id] = nil
+            markDeployRunning(id)
+            if let record = await runDeployConfirm(id, target: target, token: token.token), record.state == "failed" {
+                markDeployFailed(id, record.reason)
             }
             return
         }
         if demo { return }
         do {
-            switch try await request(["type": "action", "id": "deploy_prepare:\(name)", "action": "deploy_prepare",
-                                      "target": ["project": name]]) {
+            switch try await request(["type": "action", "id": "deploy_prepare:\(id)", "action": "deploy_prepare", "target": target]) {
+            // A daemon that does not echo the service (0.4.5 and older) ignores it and would ship another repo.
+            case .deployPrepared(let prepared) where prepared.service != service.name:
+                banner = "The running daemon is older than this app. Restart it from the footer, then deploy again."
             case .deployPrepared(let prepared):
                 let expires = Date(timeIntervalSince1970: Double(prepared.expires_ms ?? 0) / 1000)
-                deployTokens[name] = (prepared.token ?? "", expires)
+                deployTokens[id] = (prepared.token ?? "", expires)
                 let commits = prepared.commits ?? 0
-                deployTitles[name] = "Press again to deploy \(prepared.branch ?? "main") (\(commits) commit\(commits == 1 ? "" : "s"))"
+                deployTitles[id] = "Press again to deploy \(prepared.branch ?? "main") (\(commits) commit\(commits == 1 ? "" : "s"))"
             case .error(let error):
                 let reasons = (error.reasons ?? []).compactMap(\.message)
                 banner = reasons.isEmpty ? (error.message ?? "deploy refused") : reasons.joined(separator: "; ")
@@ -122,30 +177,30 @@ extension AppStore {
         }
     }
 
-    private func runDeployConfirm(_ name: String, token: String) async -> ActionRecord? {
+    private func runDeployConfirm(_ id: String, target: [String: String], token: String) async -> ActionRecord? {
         if demo { return nil }
         do {
-            switch try await request(["type": "action", "id": "deploy:\(name)", "action": "deploy_confirm",
-                                      "target": ["project": name], "args": ["token": token]]) {
+            switch try await request(["type": "action", "id": "deploy:\(id)", "action": "deploy_confirm",
+                                      "target": target, "args": ["token": token]]) {
             case .actionRecord(let reply): return reply.action
             case .error(let error):
-                markDeployFailed(name, error.message ?? "deploy refused")
+                markDeployFailed(id, error.message ?? "deploy refused")
             default: break
             }
         } catch {
-            markDeployFailed(name, "\(error)")
+            markDeployFailed(id, "\(error)")
         }
         return nil
     }
 
-    private func markDeployRunning(_ name: String) {
-        guard let p = projects.firstIndex(where: { $0.name == name }) else { return }
-        projects[p].deploy = DeployItem(state: "running", startedMs: Int(Date().timeIntervalSince1970 * 1000))
+    private func markDeployRunning(_ id: String) {
+        guard let at = serviceIndex(id) else { return }
+        projects[at.project].services[at.service].deploy = DeployItem(state: "running", startedMs: Int(Date().timeIntervalSince1970 * 1000))
     }
 
-    private func markDeployFailed(_ name: String, _ reason: String?) {
-        guard let p = projects.firstIndex(where: { $0.name == name }) else { return }
-        projects[p].deploy = DeployItem(state: "failed", reason: reason)
+    private func markDeployFailed(_ id: String, _ reason: String?) {
+        guard let at = serviceIndex(id) else { return }
+        projects[at.project].services[at.service].deploy = DeployItem(state: "failed", reason: reason)
         banner = reason
     }
 
@@ -156,9 +211,9 @@ extension AppStore {
 
     /// The panel's deploy-steps button: the sheet lives in Settings, so this selects the Deploy pane, opens the
     /// sheet there and brings the app forward; the view then opens the Settings window (review C25).
-    func editDeployInSettings(_ name: String) {
+    func editDeployInSettings(_ service: ServiceItem) {
         settingsPane = "deploy"
-        openDeploy(name)
+        openDeploy(service.project, service.name)
         NSApp.activate()
     }
 
@@ -195,14 +250,15 @@ extension AppStore {
         banner = nil
     }
 
-    func openDeploy(_ name: String) {
-        guard let project = projects.first(where: { $0.name == name }) else { return }
+    /// One URL's deploy steps. A URL without its own starts from `./deploy.sh`, the daemon's default.
+    func openDeploy(_ name: String, _ service: String) {
+        guard let project = projects.first(where: { $0.name == name }),
+              let index = project.config.services.firstIndex(where: { $0.key == service }) else { return }
         var draft = project.config
-        if !draft.hasDeploy {
-            draft.hasDeploy = true
-            draft.steps = [EditableProject.Step(index: 0, argv: "./deploy.sh")]
+        if draft.services[index].deploy == nil {
+            draft.services[index].deploy = EditableProject.Deploy(steps: [EditableProject.Step(index: 0, argv: "./deploy.sh", timeout: "900")])
         }
-        openSheet = SheetState(kind: .deploy(name), draft: draft, revision: project.revision)
+        openSheet = SheetState(kind: .deploy(name), draft: draft, revision: project.revision, serviceKey: draft.services[index].uid)
         banner = nil
     }
 

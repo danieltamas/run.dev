@@ -3,6 +3,7 @@
 //! 1 the daemon refused or failed, 3 the daemon is unreachable or too old.
 
 use crate::client::{Client, Unreachable};
+use crate::target::{self, Named};
 use serde_json::{json, Value};
 use std::io::{BufRead, IsTerminal, Write};
 
@@ -54,22 +55,29 @@ fn snapshot(client: &mut Client) -> anyhow::Result<Value> {
     client.request(json!({"type": "get_snapshot"}))
 }
 
-/// `rundev up [project]`: start one project, or every project. One action either way, so `--json` prints
-/// exactly one `action_record` (review C26), also when there are no projects.
-pub fn up(project: Option<&str>, json: bool) -> anyhow::Result<i32> {
+/// Resolve a URL, `project/service` or project name against the daemon's snapshot. A name that resolves to
+/// nothing becomes an `error` reply, printed like any daemon refusal.
+fn named(client: &mut Client, arg: &str) -> anyhow::Result<Result<Named, Value>> {
+    let snapshot = snapshot(client)?;
+    if snapshot["type"] == "error" {
+        return Ok(Err(snapshot));
+    }
+    Ok(target::resolve(&snapshot, arg).map_err(|message| json!({"type": "error", "code": "unknown", "message": message})))
+}
+
+/// `rundev up [url|project]`: start one URL, every URL of a project, or everything. One action either way, so
+/// `--json` prints exactly one `action_record` (review C26), also when there are no projects.
+pub fn up(arg: Option<&str>, json: bool) -> anyhow::Result<i32> {
     let mut client = Client::connect()?;
-    let reply = match project {
-        Some(name) => action(
-            &mut client,
-            "start_project",
-            format!("start_project:{name}"),
-            json!({"project": name}),
-        )?,
+    let reply = match arg {
+        Some(arg) => match named(&mut client, arg)? {
+            Ok(Named::Project(name)) => action(&mut client, "start_project", format!("start_project:{name}"), json!({"project": name}))?,
+            Ok(named) => action(&mut client, "start", format!("start:{}", named.id()), named.target())?,
+            Err(error) => error,
+        },
         None => action(&mut client, "start_all", "start_all".to_string(), json!({}))?,
     };
-    Ok(finish(&reply, json, |_| {
-        println!("Started {}", project.unwrap_or("every project"))
-    }))
+    Ok(finish(&reply, json, |_| println!("Started {}", arg.unwrap_or("every project"))))
 }
 
 /// `rundev preview <project> <branch> <path>`: run a worktree of the project next to it at
@@ -106,37 +114,56 @@ pub fn preview_stop(project: &str, branch: &str, json: bool) -> anyhow::Result<i
     }))
 }
 
-/// `rundev down [project]`: stop one project, or everything.
-pub fn down(project: Option<&str>, json: bool) -> anyhow::Result<i32> {
+/// `rundev down [url|project]`: stop one URL, every URL of a project, or everything.
+pub fn down(arg: Option<&str>, json: bool) -> anyhow::Result<i32> {
     let mut client = Client::connect()?;
-    let reply = match project {
-        Some(name) => action(
-            &mut client,
-            "stop_project",
-            format!("stop_project:{name}"),
-            json!({"project": name}),
-        )?,
+    let reply = match arg {
+        Some(arg) => match named(&mut client, arg)? {
+            Ok(Named::Project(name)) => action(&mut client, "stop_project", format!("stop_project:{name}"), json!({"project": name}))?,
+            Ok(named) => action(&mut client, "stop", format!("stop:{}", named.id()), named.target())?,
+            Err(error) => error,
+        },
         None => action(&mut client, "stop_all", "stop_all".to_string(), json!({}))?,
     };
-    Ok(finish(&reply, json, |_| {
-        println!("Stopped {}", project.unwrap_or("every service"))
-    }))
+    Ok(finish(&reply, json, |_| println!("Stopped {}", arg.unwrap_or("every service"))))
 }
 
-/// `rundev logs <project>/<service>` or `rundev logs deploy:<project>`: the last lines.
-pub fn logs(target: &str, json: bool) -> anyhow::Result<i32> {
-    let source = if target.contains(':') {
-        target.to_string()
-    } else {
-        format!("service:{target}")
-    };
+/// `rundev logs <url|project/service>` or `rundev logs deploy:<url|project/service>`: the last lines. A project
+/// name works when the project has one URL.
+pub fn logs(arg: &str, json: bool) -> anyhow::Result<i32> {
+    let (kind, name) = arg.split_once(':').filter(|(k, _)| matches!(*k, "deploy" | "service")).unwrap_or(("service", arg));
     let mut client = Client::connect()?;
-    let reply = client.request(json!({"type": "get_logs", "source": source, "tail": 200}))?;
+    let named = match named(&mut client, name)? {
+        Ok(Named::Project(project)) => single_service(&mut client, &project)?,
+        other => other,
+    };
+    let reply = match named {
+        Ok(named) => client.request(json!({"type": "get_logs", "source": format!("{kind}:{}", named.id()), "tail": 200}))?,
+        Err(error) => error,
+    };
     Ok(finish(&reply, json, |logs| {
         for line in logs["lines"].as_array().into_iter().flatten() {
             println!("{}", line["text"].as_str().unwrap_or_default());
         }
     }))
+}
+
+/// The only service of `project`, or an error naming its URLs.
+fn single_service(client: &mut Client, project: &str) -> anyhow::Result<Result<Named, Value>> {
+    let snapshot = snapshot(client)?;
+    let services: Vec<String> = snapshot["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["name"] == project)
+        .flat_map(|p| p["services"].as_array().cloned().unwrap_or_default())
+        .filter_map(|s| s["name"].as_str().map(str::to_string))
+        .collect();
+    Ok(match services.as_slice() {
+        [service] => Ok(Named::Service { project: project.to_string(), service: service.clone() }),
+        _ => Err(json!({"type": "error", "code": "unknown",
+            "message": format!("{project} has {} URLs; name one: {}", services.len(), services.join(", "))})),
+    })
 }
 
 /// `rundev status`: every service with its state.
@@ -245,27 +272,40 @@ pub fn setup_report() -> anyhow::Result<Value> {
     action(&mut client, "setup_check", "setup_check".to_string(), json!({}))
 }
 
-/// `rundev deploy <project>`: prepare, show the summary, and confirm only after an interactive
-/// "y" (D10). Without a terminal there is no one to confirm, so nothing is prepared.
-pub fn deploy(project: &str, json: bool) -> anyhow::Result<i32> {
+/// `rundev deploy <url|project/service>`: prepare, show the summary, and confirm only after an interactive
+/// "y" (D10). Without a terminal there is no one to confirm, so nothing is prepared. A project name works only
+/// when the project has one URL; the daemon refuses it otherwise.
+pub fn deploy(arg: &str, json: bool) -> anyhow::Result<i32> {
     if !std::io::stdin().is_terminal() {
         eprintln!("rundev deploy needs a terminal to confirm");
         return Ok(1);
     }
     let mut client = Client::connect()?;
-    let prepared = action(
-        &mut client,
-        "deploy_prepare",
-        format!("deploy_prepare:{project}"),
-        json!({"project": project}),
-    )?;
+    let named = match named(&mut client, arg)? {
+        Ok(named) => named,
+        Err(error) => return Ok(finish(&error, json, |_| {})),
+    };
+    let prepared = action(&mut client, "deploy_prepare", format!("deploy_prepare:{}", named.id()), named.target())?;
     if prepared["type"] == "error" {
         return Ok(finish(&prepared, json, |_| {}));
     }
+    // The daemon echoes the service it resolved. A daemon that does not (0.4.5 and older) ignores `service`
+    // and would ship another repo, so nothing is confirmed against it.
+    let Some(service) = prepared["service"].as_str().map(str::to_string) else {
+        eprintln!("The running daemon is older than this rundev and deploys per project. Restart it: rundev login-unit");
+        return Ok(1);
+    };
+    if let Named::Service { service: asked, .. } = &named {
+        if *asked != service {
+            eprintln!("The daemon prepared {service}, not {asked}. Not deployed.");
+            return Ok(1);
+        }
+    }
+    let project = prepared["project"].as_str().unwrap_or_default().to_string();
     let head = prepared["head"].as_str().unwrap_or_default();
     // The summary goes to stderr so stdout stays one JSON value with --json.
     eprintln!(
-        "Deploy {project}: branch {}, head {}, {} commit(s) ahead of origin",
+        "Deploy {service} ({project}): branch {}, head {}, {} commit(s) ahead of origin",
         prepared["branch"].as_str().unwrap_or("?"),
         &head[..head.len().min(12)],
         prepared["commits"]
@@ -288,11 +328,11 @@ pub fn deploy(project: &str, json: bool) -> anyhow::Result<i32> {
         return Ok(1);
     }
     let confirmed = client.request(
-        json!({"type": "action", "action": "deploy_confirm", "id": format!("deploy:{project}"),
-        "target": {"project": project}, "args": {"token": prepared["token"]}}),
+        json!({"type": "action", "action": "deploy_confirm", "id": format!("deploy:{project}/{service}"),
+        "target": {"project": project, "service": service}, "args": {"token": prepared["token"]}}),
     )?;
     Ok(finish(&confirmed, json, |_| {
-        println!("Deploy started. Follow it with `rundev logs deploy:{project}`.")
+        println!("Deploy started. Follow it with `rundev logs deploy:{service}`.")
     }))
 }
 

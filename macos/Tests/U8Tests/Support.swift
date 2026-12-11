@@ -231,8 +231,12 @@ final class AppLab {
         try git(["remote", "add", "origin", remote])
         try git(["push", "-u", "origin", "main"])
         var config = try JSONSerialization.jsonObject(with: Data(contentsOf: configPath)) as! [String: Any]
+        var services = try XCTUnwrap(config["services"] as? [String: [String: Any]])
+        var service = try XCTUnwrap(services["api"])
         // clock-wait: the step blocks on a FIFO through all replay presses; timeout bounds failure cleanup.
-        config["deploy"] = ["branch": "main", "env": "none", "steps": [["argv": ["./step.sh"], "timeout_s": 30]]]
+        service["deploy"] = ["branch": "main", "env": "none", "steps": [["argv": ["./step.sh"], "timeout_s": 30]]]
+        services["api"] = service
+        config["services"] = services
         try writeJSON(config, to: configPath)
         return started
     }

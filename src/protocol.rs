@@ -73,6 +73,7 @@ message!(ServiceConfig {
     subdomain: String,
     env: BTreeMap<String, String>,
     node_version: String,
+    deploy: DeployConfig,
 });
 message!(ProjectConfig { name: String, domain: String, services: BTreeMap<String, ServiceConfig>, deploy: DeployConfig });
 
@@ -108,6 +109,7 @@ message!(Service {
     exit_code: i64,
     reason: String,
     restarts: u64,
+    deploy: Deploy,
 });
 message!(Deploy {
     state: String,
@@ -122,7 +124,6 @@ message!(Project {
     revision: String,
     config: ProjectConfig,
     services: Vec<Service>,
-    deploy: Deploy,
 });
 message!(PreviewService {
     name: String,
@@ -163,6 +164,7 @@ message!(DeployPrepared {
     req: u64,
     token: String,
     project: String,
+    service: String,
     branch: String,
     head: String,
     commits: u64,
@@ -230,6 +232,7 @@ message!(ActionEvent {
 });
 message!(DeployEvent {
     project: String,
+    service: String,
     deploy: Deploy
 });
 message!(LogEvent { source: String, lines: Vec<LogLine> });

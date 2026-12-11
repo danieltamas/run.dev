@@ -1,11 +1,11 @@
 # SHA-256 of every acceptance test file. Format: <sha256>  <path>  <reason>. The implementer never edits tests;
 # a changed test needs a new hash and a reason here (docs/PLAN.md U0, scripts/check.sh hashes).
-14a0a053999f88c2b6a1a8418ec2b41270269e5992dee461bd754293b0e2a0e8  macos/Tests/U10Tests/Support.swift  U0: written by Codex 2026-12-10
-5931fb9210045d4dac1d58583dd2db9ae7ece16e489c2e755b417f08dc51313e  macos/Tests/U10Tests/U10Tests.swift  U0: written by Codex 2026-12-10; owner decision 2026-12-11: projects have no domain field in the app
-14a0a053999f88c2b6a1a8418ec2b41270269e5992dee461bd754293b0e2a0e8  macos/Tests/U8Tests/Support.swift  U0: written by Codex 2026-12-10
+1e9ca5e9ee510582c79fef7633b02fdf4cf634dfeb0e063b36a4255af8448535  macos/Tests/U10Tests/Support.swift  U0: written by Codex 2026-12-10; owner decision 2026-12-11: deploy is per URL (service), not per project
+f63f1942cfc14e463b0d5be796bc3869a8e373012a12f4ba6bef6e180c469d5b  macos/Tests/U10Tests/U10Tests.swift  U0: written by Codex 2026-12-10; owner decision 2026-12-11: projects have no domain field in the app; owner decision 2026-12-11: deploy is per URL (service), not per project
+1e9ca5e9ee510582c79fef7633b02fdf4cf634dfeb0e063b36a4255af8448535  macos/Tests/U8Tests/Support.swift  U0: written by Codex 2026-12-10; owner decision 2026-12-11: deploy is per URL (service), not per project
 4f245668e826deed6d89eae3156e9c17fa0838194b97df640f5307dc8bf42e05  macos/Tests/U8Tests/U8Tests.swift  U0: written by Codex 2026-12-10
-14a0a053999f88c2b6a1a8418ec2b41270269e5992dee461bd754293b0e2a0e8  macos/Tests/U9Tests/Support.swift  U0: written by Codex 2026-12-10
-25a92870957a5df120560104246071c685f631b0c5f54f1b5eeff10ffe9f9249  macos/Tests/U9Tests/U9Tests.swift  U0: written by Codex 2026-12-10
+1e9ca5e9ee510582c79fef7633b02fdf4cf634dfeb0e063b36a4255af8448535  macos/Tests/U9Tests/Support.swift  U0: written by Codex 2026-12-10; owner decision 2026-12-11: deploy is per URL (service), not per project
+09bb47d7e4a11763c24ed499266e265dcdf9ab208687283bf448d6fed3904300  macos/Tests/U9Tests/U9Tests.swift  U0: written by Codex 2026-12-10; owner decision 2026-12-11: deploy is per URL (service), not per project
 6ed4f4ca91600ec078033e7c2e1b92825fa2e4cf80b6878393af156d22f748c2  tests/ACCEPTANCE.md  U0: written by Codex 2026-12-10
 3d01ccf31e381c304c8125eb089ae7a97331177e163ae3eff3adf39624ff039e  tests/acceptance/artifacts.py  owner decision 2026-12-10: the image rule covers screenshots; the generated More apps grid, favicon and CSS decoration are exempt; owner decision 2026-12-11: the homepage More apps icons are exempt
 03d95dac4f74f3259998107a959984e05d3429d26c0a2ebd646de405db54d7ae  tests/acceptance/fixtures/impeccable-baseline.json  U0: impeccable detect baseline of index.html, frozen 2026-12-10
@@ -17,7 +17,7 @@ e75fa5d879a173bbe316e9428798d71a97dee7c2e5ed923b43ae36ceda7f14d7  tests/acceptan
 dd52f3c5f5d6722a4db69a027b1df9892bfd0ba2dd7ca3ef3dfbdc66c88f51b0  tests/acceptance/u12.sh  U0: written by Codex 2026-12-10
 13f49ebf3c77adc54f0bbf420cb3a5e3264d79578b9ecf3e90f307f8de5cc6d6  tests/acceptance/u13.sh  2026-12-10: exit codes follow impeccable detect --help: 2 means findings, 1 means scan failure
 146a45b3a1c61c8720319e79efc941c283efce335ed171a61b00f7b57dd6b68c  tests/acceptance/u7.sh  2026-12-10: owner rule: kit in the mac-kit repo, copied into macos/Vendor
-1c5196d547f96696d56581091da412da9514eec708682698edca5ec188475c50  tests/common/deploy.rs  U0: written by Codex 2026-12-10
+cf240e65a76e79b5bd9d54d3dbb8f5e796b1c9ad29139ea70a7cebd9ba6e4bf0  tests/common/deploy.rs  U0: written by Codex 2026-12-10; owner decision 2026-12-11: deploy is per URL (service), not per project
 d3905887e82df9ae37ebaa08f76980074aff17990bbec59de73a681a17ee8bb2  tests/common/mod.rs  U0: written by Codex 2026-12-10; Cloak marker in Lab::cloak 2026-12-10
 ddbb8697412534d0637eed69b6e65e670b46d84ba8a2b70de3dd6dd93cd9a962  tests/common/refusal.py  U0: written by Codex 2026-12-10
 cd4e67a428fe820ab93e7d51b516adbfe9e1c1fb6facfb4e480cc72dc8fce778  tests/common/relay.py  U0: written by Codex 2026-12-10
@@ -25,7 +25,7 @@ cd4e67a428fe820ab93e7d51b516adbfe9e1c1fb6facfb4e480cc72dc8fce778  tests/common/r
 c9046830148531e2b883163dbf4212cbbd126a8228488ff79e24a839e5787e32  tests/u11_integrations.rs  U0: written by Codex 2026-12-10
 b8ad8baea44aff31a37d379c5877882a0a074d2b9b5a3d5b703081b1b58af501  tests/u1_daemon.rs  U0: written by Codex 2026-12-10
 3dfc77a242433b995a1d95be0d65c82967aeb79b70b647f82ef5b432ba1e9481  tests/u2_protocol.rs  U0: written by Codex 2026-12-10
-9147baf0e891b80d4f2f1bc35bbdfb19ebf2a9ae54648a0136e0637d92ad8fba  tests/u3_tui.rs  U0: written by Codex 2026-12-10
+5a1dddcccc74e268c2b3a0d920a4eb4ae0254af6f8cef7a016c7e9bc81fa48f9  tests/u3_tui.rs  U0: written by Codex 2026-12-10; owner decision 2026-12-11: deploy is per URL (service), not per project
 172fe9a5fd4ffd5880747448b0d6771571d9a6612beef499729bbf3165c26606  tests/u4_cli.rs  U0: written by Codex 2026-12-10
-046c4c64546cee8d0b8c72f26340d26991de76559125e714aa44f0647ed15163  tests/u5_deploy.rs  U0: written by Codex 2026-12-10
+6b020dbfcb721275e99e0c4b75876c7a58fdbf0d73db60e473faff041c04a6f3  tests/u5_deploy.rs  U0: written by Codex 2026-12-10; owner decision 2026-12-11: deploy is per URL (service), not per project
 a21976eced4c92fa15cf7a944b56978ae9835b217caf30d8b6fc71051ee7fb26  tests/u6_resources.rs  U0: written by Codex 2026-12-10

@@ -336,7 +336,26 @@ services:
     command: npm run dev
     port: 5173
     subdomain: ""               # empty = root domain (wam-platform.local)
+    deploy:                     # optional; this URL's repo only
+      branch: main
+      env: none                 # or `service`: steps get this service's env merge
+      steps:
+        - argv: [./deploy.sh, production]
+          timeout_s: 900
 ```
+
+**Projects group URLs; services are URLs; deploys belong to services.** Each service is one URL with
+its own repo (its `path`), so `deploy_prepare` / `deploy_confirm` target `{project, service}`, and the
+token, the "running" check, the status (`deploy` on each snapshot service), `count_today` and the log
+source (`deploy:<project>/<service>`) are all keyed by that pair (`src/daemon/deploy.rs`). A service
+with no `deploy:` key and a `deploy.sh` in its folder deploys with `git push origin HEAD:main` then
+`./deploy.sh`. A target without `service` resolves only when the project has one service; the daemon
+never picks one of several. A legacy top-level `deploy:` (0.4.0-0.4.5) is honored only for a
+one-service project. `deploy_prepared` echoes `service`; clients confirm only when it matches, so a
+new client never confirms against an old daemon that would ship another repo.
+
+The CLI names things the same way (`src/target.rs`): `rundev up|down|logs|shell|deploy` take a URL
+(`digitap.eu`, `https://digitap.eu/`), `project/service`, or a project name (every URL of it).
 
 **`node_version`** (optional) — when set, the service command is wrapped with `bash -c '. "$NVM_DIR/nvm.sh" && nvm use <version> && <command>'`. Requires nvm installed at `$NVM_DIR` (defaults to `~/.nvm`). Accepts any version string nvm understands: `"22.9"`, `"20"`, `"lts"`, etc.
 
@@ -462,13 +481,13 @@ Both `rundev` and `run.dev` work (symlink installed by `make install` / `install
 
 ```
 rundev                      # Open the TUI dashboard
-rundev up [project]         # Start project(s)
-rundev down [project]       # Stop project(s)
+rundev up [url|project]     # Start one URL (digitap.eu), a project's URLs, or everything
+rundev down [url|project]   # Stop one URL, a project's URLs, or everything
 rundev status               # Quick status check (no TUI)
 rundev list                 # List all projects and services
-rundev logs <project/svc>   # Last log lines (or deploy:<project> for a deploy log)
-rundev shell <project/svc>  # Shell in the service dir with its env (.env, YAML, Cloak)
-rundev deploy <project>     # Show what ships, then confirm with "y" (needs a terminal)
+rundev logs <url>            # Last log lines (or deploy:<url> for its deploy log)
+rundev shell <url>           # Shell in the URL's folder with its env (.env, YAML, Cloak)
+rundev deploy <url>          # Deploy that URL's repo: show what ships, confirm with "y" (needs a terminal)
 rundev preview <project> <branch> <path>  # Run a worktree at <branch>.<domain> on free ports
 rundev preview-stop <project> <branch>   # Stop that preview
 rundev remove <project>     # Delete a project config
@@ -498,7 +517,7 @@ rundev daemon               # The background engine (started at login and by any
 | `l` / `Tab` | Toggle log panel |
 | `c` / `y` | Copy the selected service's logs to the clipboard |
 | `t` | Shell in the service directory with its env (`rundev shell`) |
-| `d` | Deploy the selected project: first press shows what ships, second press confirms |
+| `d` | Deploy the selected URL (each URL is its own repo): first press shows what ships, second press confirms |
 | `Delete` / `Backspace` | Delete the selected project or service (asks first) |
 | `/` | Ask Claude a question |
 | `q` | Quit: `l` leaves everything running, `s` stops everything |

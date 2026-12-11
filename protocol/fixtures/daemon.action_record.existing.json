@@ -3,11 +3,12 @@
     "action": "deploy_confirm",
     "client": "tui",
     "existing": true,
-    "id": "deploy:harbor",
+    "id": "deploy:harbor/api",
     "started_ms": 1765370000000,
     "state": "running",
     "target": {
-      "project": "harbor"
+      "project": "harbor",
+      "service": "api"
     }
   },
   "req": 17,

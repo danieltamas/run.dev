@@ -1,18 +1,26 @@
 import MacKit
 import SwiftUI
 
-/// A service: status, name and domain, its stats while it runs, and one menu with every action.
+/// A service (one URL, one repo): status, name and domain, its stats while it runs, and one menu with every action,
+/// its deploy included.
 struct ServiceRow: View {
     let store: AppStore
     let service: ServiceItem
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
             HStack(spacing: Space.s) {
                 PulseDot(color: Format.color(service.status), live: service.isUp)
                 VStack(alignment: .leading, spacing: Space.xxs) {
-                    Text(service.name).font(.house.rowTitle).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                        .probeText("service-name", service.name, row: service.row)
+                    HStack(spacing: Space.xs) {
+                        Text(service.name).font(.house.rowTitle).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                            .probeText("service-name", service.name, row: service.row)
+                        // Shown from the press until the daemon reports the new state, so a start never looks ignored.
+                        if ["starting", "stopping", "restarting"].contains(service.status) {
+                            Text("\(service.status)...").font(.house.meta).foregroundStyle(Theme.warn).lineLimit(1).fixedSize()
+                        }
+                    }
                     // A service is often named after its domain; then the name alone says it, once.
                     if !service.domain.isEmpty, service.domain != service.name {
                         LinkButton(title: service.domain) { store.openDomain(service.domain) }
@@ -38,6 +46,18 @@ struct ServiceRow: View {
                     Button("Show logs", systemImage: "text.alignleft") { store.showLogs(service) }
                     Button("Open a shell with its env", systemImage: "terminal") { store.openShell(service) }
                     Button("Diagnose", systemImage: "stethoscope") { Task { await store.diagnose(service) } }
+                    Divider()
+                    if service.deployable {
+                        Button(service.deploy?.state == "running" ? "Deploying..." : "Deploy", systemImage: "arrow.up.circle") {
+                            Task { await store.deployPress(service.id) }
+                        }
+                        .disabled(service.deploy?.state == "running")
+                    }
+                    Button(service.deployable ? "Edit deploy steps" : "Add deploy steps", systemImage: "slider.horizontal.3") {
+                        store.editDeployInSettings(service)
+                        AppLifecycle.activate()
+                        openSettings()
+                    }
                 }
                 .probe("actions", row: service.row)
             }
@@ -45,6 +65,7 @@ struct ServiceRow: View {
                 Text(reason).font(.house.meta).foregroundStyle(Theme.crit).lineLimit(Size.clampLines)
                     .probeText("service-reason", reason, row: service.row)
             }
+            DeployConfirm(store: store, service: service)
         }
     }
 }
@@ -99,62 +120,66 @@ struct ActionsMenu<Content: View>: View {
     }
 }
 
-/// A project's heading in the Services tab: its name, how many of its services run, and its menu (deploy, edit).
-/// After the first Deploy, the confirm pill shows what ships; a second press starts it.
+/// A project's heading in the Services tab: its name, how many of its URLs run, and its menu. A project is only
+/// the group of URLs one company runs; deploys belong to each URL, in that URL's own menu.
 struct ProjectHeading: View {
     let store: AppStore
     let project: ProjectItem
-    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         let up = project.services.filter(\.isUp).count
-        VStack(alignment: .leading, spacing: Space.xs) {
-            HStack(spacing: Space.s) {
-                Eyebrow(text: project.name)
-                    .probeText("project-heading", project.name, row: project.row)
-                Text("\(up)/\(project.services.count) up").font(.house.badge)
-                    .foregroundStyle(up > 0 ? Theme.ok : Theme.textTertiary)
-                Spacer(minLength: Space.xs)
-                ActionsMenu(help: "Actions for \(project.name)") {
-                    if project.config.hasDeploy {
-                        Button(project.deploy?.state == "running" ? "Deploying..." : "Deploy", systemImage: "arrow.up.circle") {
-                            Task { await store.deployPress(project.name) }
-                        }
-                        .disabled(project.deploy?.state == "running")
-                    }
-                    Button(project.config.hasDeploy ? "Edit deploy steps" : "Add deploy steps", systemImage: "slider.horizontal.3") {
-                        store.editDeployInSettings(project.name)
-                        AppLifecycle.activate()
-                        openSettings()
-                    }
+        HStack(spacing: Space.s) {
+            Eyebrow(text: project.name)
+                .probeText("project-heading", project.name, row: project.row)
+            Text("\(up)/\(project.services.count) up").font(.house.badge)
+                .foregroundStyle(up > 0 ? Theme.ok : Theme.textTertiary)
+            Spacer(minLength: Space.xs)
+            ActionsMenu(help: "Actions for \(project.name)") {
+                if up < project.services.count {
+                    Button("Start all", systemImage: "play.fill") { Task { await store.projectAction("start_project", project.name) } }
                 }
-                .probe("project-actions", row: project.row)
-            }
-            if store.deployTitle(project) != "Deploy", project.deploy?.state != "running" {
-                HStack(spacing: Space.s) {
-                    AsyncPillButton(title: store.deployTitle(project), runningTitle: "Deploying...", symbol: "arrow.up",
-                                    disabled: false, id: "deploy:\(project.name)", action: store.pressDeploy(project.name))
-                        .probe("deploy", row: project.row)
-                    Button("Cancel") { store.cancelDeploy(project.name) }
-                        .buttonStyle(.plain).font(.house.meta).foregroundStyle(Theme.textTertiary)
+                if up > 0 {
+                    Button("Stop all", systemImage: "stop.fill") { Task { await store.projectAction("stop_project", project.name) } }
                 }
             }
+            .probe("project-actions", row: project.row)
         }
         .padding(.top, Space.s)
     }
 }
 
-/// One deploy run: the project, how it ended, when, how long, why it failed; the live log while it runs.
-struct DeployRunRow: View {
+/// After the first Deploy of a URL, what ships and the button that starts it; a second press confirms.
+struct DeployConfirm: View {
     let store: AppStore
-    let project: ProjectItem
+    let service: ServiceItem
 
     var body: some View {
-        let deploy = project.deploy
+        if store.deployTitle(service) != "Deploy", service.deploy?.state != "running" {
+            HStack(spacing: Space.s) {
+                AsyncPillButton(title: store.deployTitle(service), runningTitle: "Deploying...", symbol: "arrow.up",
+                                disabled: false, id: "deploy:\(service.id)", action: store.pressDeploy(service.id))
+                    .probe("deploy", row: service.row)
+                Button("Cancel") { store.cancelDeploy(service.id) }
+                    .buttonStyle(.plain).font(.house.meta).foregroundStyle(Theme.textTertiary)
+            }
+        }
+    }
+}
+
+/// One deploy run of a URL: how it ended, when, how long, why it failed; the live log while it runs.
+struct DeployRunRow: View {
+    let store: AppStore
+    let service: ServiceItem
+
+    var body: some View {
+        let deploy = service.deploy
         VStack(alignment: .leading, spacing: Space.xs) {
             HStack(spacing: Space.s) {
-                Text(project.name).font(.house.rowTitle).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                    .probeText("project-name", project.name, row: project.row)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(service.name).font(.house.rowTitle).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                        .probeText("service-name", service.name, row: service.row)
+                    Text(service.project).font(.house.meta).foregroundStyle(Theme.textTertiary).lineLimit(1)
+                }
                 Chip(text: deploy?.state ?? "", color: Format.color(deploy?.state ?? ""))
                 Spacer(minLength: Space.xs)
                 Text(Format.deployWhen(deploy)).font(.house.badge).foregroundStyle(Theme.textTertiary).lineLimit(1).fixedSize()
@@ -162,10 +187,10 @@ struct DeployRunRow: View {
             if let reason = deploy?.reason, !reason.isEmpty {
                 Text(reason).font(.house.meta).foregroundStyle(deploy?.state == "failed" ? Theme.crit : Theme.textSecondary)
                     .lineLimit(Size.clampLines)
-                    .probeText("deploy-reason", reason, row: project.row)
+                    .probeText("deploy-reason", reason, row: service.row)
             }
             if deploy?.state == "running" {
-                ForEach(store.deployLog(project.name)) { line in
+                ForEach(store.deployLog(service.id)) { line in
                     Text(line.text).font(.house.mono).foregroundStyle(Theme.textTertiary).lineLimit(1)
                 }
             }

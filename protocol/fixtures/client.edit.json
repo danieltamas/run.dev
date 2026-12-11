@@ -1,26 +1,5 @@
 {
   "config": {
-    "deploy": {
-      "branch": "main",
-      "env": "service",
-      "steps": [
-        {
-          "argv": [
-            "git",
-            "push",
-            "origin",
-            "HEAD:main"
-          ],
-          "timeout_s": 120
-        },
-        {
-          "argv": [
-            "./deploy.sh"
-          ],
-          "timeout_s": 900
-        }
-      ]
-    },
     "domain": "harbor.local",
     "name": "harbor",
     "services": {
@@ -32,7 +11,28 @@
         "node_version": "22",
         "path": "/Users/demo/code/harbor/api",
         "port": 4100,
-        "subdomain": "api"
+        "subdomain": "api",
+        "deploy": {
+          "branch": "main",
+          "env": "service",
+          "steps": [
+            {
+              "argv": [
+                "git",
+                "push",
+                "origin",
+                "HEAD:main"
+              ],
+              "timeout_s": 120
+            },
+            {
+              "argv": [
+                "./deploy.sh"
+              ],
+              "timeout_s": 900
+            }
+          ]
+        }
       },
       "web": {
         "command": "npm run dev",

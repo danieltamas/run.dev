@@ -45,7 +45,7 @@ final class U9Tests: XCTestCase {
     // Acceptance: A second Deploy press while a deploy runs starts nothing.
     func test_second_deploy_press_while_running_starts_nothing() throws {
         let lab = try AppLab(); let started = try lab.slowDeploy(); try lab.daemon()
-        let press = ["press": "deploy", "row": "project:harbor"]
+        let press = ["press": "deploy", "row": "service:harbor/api"]
         let job = try lab.replay([press, press, ["wait_for_file": started.path], press])
         let result = try lab.finish(job)
         let steps = try XCTUnwrap(result["steps"] as? [[String: Any]])
@@ -55,10 +55,13 @@ final class U9Tests: XCTestCase {
         XCTAssertEqual(confirms.count, 1, "third press dispatched another deploy confirmation")
         XCTAssertEqual(confirms.first?["client"] as? String, "app")
         XCTAssertEqual((confirms.first?["target"] as? [String: Any])?["project"] as? String, "harbor")
+        XCTAssertEqual((confirms.first?["target"] as? [String: Any])?["service"] as? String, "api")
         XCTAssertEqual(try String(contentsOf: started, encoding: .utf8), "started\n")
         let projects = try XCTUnwrap(lab.snapshot()["projects"] as? [[String: Any]])
         let project = try XCTUnwrap(projects.first { $0["name"] as? String == "harbor" })
-        XCTAssertEqual((project["deploy"] as? [String: Any])?["state"] as? String, "running")
+        let services = try XCTUnwrap(project["services"] as? [[String: Any]])
+        let service = try XCTUnwrap(services.first { $0["name"] as? String == "api" })
+        XCTAssertEqual((service["deploy"] as? [String: Any])?["state"] as? String, "running")
     }
 
     // Acceptance: Every empty and waiting state renders in every look.

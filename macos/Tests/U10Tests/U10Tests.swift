@@ -8,7 +8,7 @@ final class U10Tests: XCTestCase {
         // Leaf keys from the public Project config and revision schema, not product internals.
         let required: Set<String> = ["name", "services.*.path", "services.*.command",
             "services.*.port", "services.*.subdomain", "services.*.env", "services.*.node_version",
-            "deploy.branch", "deploy.env", "deploy.steps.*.argv", "deploy.steps.*.timeout_s"]
+            "services.*.deploy.branch", "services.*.deploy.env", "services.*.deploy.steps.*.argv", "services.*.deploy.steps.*.timeout_s"]
         for look in looks {
             var bindings = Set<String>()
             for screen in ["settings-projects", "settings-deploy", "sheet-new-project", "sheet-new-service", "sheet-deploy"] {

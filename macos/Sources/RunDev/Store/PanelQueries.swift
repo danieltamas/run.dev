@@ -36,10 +36,11 @@ extension AppStore {
         services.filter { !$0.domain.isEmpty && (filter != "live" || $0.isUp) && matches($0.domain) }
     }
 
-    /// The Deploys tab records runs: each project's last deploy, newest first. Starting one is in the project's menu.
-    var visibleDeployProjects: [ProjectItem] {
-        projects.filter { project in
-            project.deploy?.startedMs != nil && (filter != "failed" || project.deploy?.state == "failed") && matches(project.name)
+    /// The Deploys tab records runs: each URL's last deploy, newest first. Starting one is in that URL's menu.
+    var visibleDeployServices: [ServiceItem] {
+        services.filter { service in
+            service.deploy?.startedMs != nil && (filter != "failed" || service.deploy?.state == "failed")
+                && (matches(service.name) || matches(service.project))
         }
         .sorted { ($0.deploy?.startedMs ?? 0) > ($1.deploy?.startedMs ?? 0) }
     }
@@ -74,8 +75,8 @@ extension AppStore {
     var deploysToday: Int {
         // The demo state has its own clock, so renders count its deploy and never change at midnight.
         let start = Calendar.current.startOfDay(for: demo ? DemoStore.now : Date()).timeIntervalSince1970 * 1000
-        return projects.reduce(0) { total, project in
-            guard let deploy = project.deploy, Double(deploy.startedMs ?? 0) >= start else { return total }
+        return services.reduce(0) { total, service in
+            guard let deploy = service.deploy, Double(deploy.startedMs ?? 0) >= start else { return total }
             return total + (deploy.countToday ?? 1)
         }
     }
@@ -87,8 +88,8 @@ extension AppStore {
         }
     }
 
-    /// The service a project row's deploy belongs to, for the live log on expand.
-    func deployLog(_ project: String) -> [LogItem] {
-        logs.filter { $0.source == "deploy:\(project)" }.suffix(8)
+    /// The last lines of a URL's running deploy.
+    func deployLog(_ serviceID: String) -> [LogItem] {
+        logs.filter { $0.source == "deploy:\(serviceID)" }.suffix(8)
     }
 }

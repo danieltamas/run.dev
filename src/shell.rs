@@ -1,4 +1,4 @@
-//! `rundev shell <project>/<service>`: a shell in the service directory with the service env.
+//! `rundev shell <url|project/service>`: a shell in the service directory with the service env.
 //! The env is resolved here, in the user's own process (`.env`, YAML, `cloak export`), so a
 //! Cloak prompt shows in this terminal and no env value ever crosses the daemon socket. Only the
 //! project config (with the literal YAML env the protocol allows) comes from the daemon.
@@ -9,16 +9,24 @@ use std::collections::HashMap;
 use std::os::unix::process::CommandExt;
 
 pub fn shell(target: &str) -> anyhow::Result<i32> {
-    let Some((project, service)) = target.split_once('/') else {
-        eprintln!("usage: rundev shell <project>/<service>");
-        return Ok(2);
-    };
     let mut client = Client::connect()?;
     let snapshot = client.request(json!({"type": "get_snapshot"}))?;
     if snapshot["type"] == "error" {
         eprintln!("{}", snapshot["message"].as_str().unwrap_or("refused"));
         return Ok(1);
     }
+    let (project, service) = match crate::target::resolve(&snapshot, target) {
+        Ok(crate::target::Named::Service { project, service }) => (project, service),
+        Ok(crate::target::Named::Project(project)) => {
+            eprintln!("{project} is a project; name one of its URLs: rundev shell <url>");
+            return Ok(2);
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            return Ok(1);
+        }
+    };
+    let service = service.as_str();
     let config = snapshot["projects"]
         .as_array()
         .into_iter()
@@ -74,7 +82,10 @@ pub fn shell(target: &str) -> anyhow::Result<i32> {
 /// --rcfile, any other shell through PS1.
 fn mark_prompt(command: &mut std::process::Command, shell: &str, target: &str) {
     let tag = target.replace(['\'', '"', '\\', '$', '`'], "");
-    let name = std::path::Path::new(shell).file_name().and_then(|n| n.to_str()).unwrap_or("sh");
+    let name = std::path::Path::new(shell)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("sh");
     let dir = std::env::temp_dir().join(format!("rundev-shell-{}", tag.replace('/', "-")));
     let written = match name {
         "zsh" => std::fs::create_dir_all(&dir)

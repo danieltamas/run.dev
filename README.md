@@ -47,10 +47,13 @@ Close both and your services keep running; the daemon starts again at login with
 
 ## Deploy
 
-Add deploy steps to a project (Settings, Deploy, or the project YAML), then pick Deploy in the project's menu. The first press shows the branch
+Each URL is its own repo, so each URL deploys on its own; a project only groups the URLs of one
+company. Pick Deploy in a URL's menu. A URL with a `deploy.sh` in its folder deploys with
+`git push origin HEAD:main` then `./deploy.sh`; to change that, add steps under the service
+(Settings, Deploy, or `services.<url>.deploy` in the project YAML). The first press shows the branch
 and how many commits ship; the second press runs the steps. The log streams into the Deploys tab and
-`rundev logs deploy:<project>`, and a notification says how it ended. `rundev deploy <project>` does
-the same in a terminal.
+`rundev logs deploy:<url>`, and a notification says how it ended. `rundev deploy <url>` does the same
+in a terminal.
 
 ## Works with Cloak
 
@@ -66,7 +69,7 @@ ports, beside your main copy. Two branches can run side by side. It is the hook 
 ## For agents
 
 Every command goes through the daemon and takes `--json`: one JSON value on stdout, stable exit codes.
-`rundev status --json` is the whole state; `rundev logs <project/service> --json` the recent lines.
+`rundev status --json` is the whole state; `rundev logs <url> --json` the recent lines.
 `rundev://project/<name>` links open the panel at a project; a link never starts or stops anything.
 See [SKILL.md](SKILL.md) and [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
@@ -196,13 +199,13 @@ Both `rundev` and `run.dev` work as the command name.
 
 ```bash
 rundev                      # Open the TUI dashboard
-rundev up [project]         # Start project(s)
-rundev down [project]       # Stop project(s)
+rundev up [url|project]     # Start one URL (digitap.eu), a project's URLs, or everything
+rundev down [url|project]   # Stop one URL, a project's URLs, or everything
 rundev status               # Quick status check (no TUI)
 rundev list                 # List all projects and services
-rundev logs <project/svc>   # Last log lines (or deploy:<project> for a deploy log)
-rundev shell <project/svc>  # Shell in the service dir with its env (.env, YAML, Cloak)
-rundev deploy <project>     # Show what ships, then confirm with "y" (needs a terminal)
+rundev logs <url>            # Last log lines (or deploy:<url> for its deploy log)
+rundev shell <url>           # Shell in the URL's folder with its env (.env, YAML, Cloak)
+rundev deploy <url>          # Deploy that URL's repo: show what ships, confirm with "y" (needs a terminal)
 rundev preview <project> <branch> <path>  # Run a worktree at <branch>.<domain> on free ports
 rundev preview-stop <project> <branch>   # Stop that preview
 rundev remove <project>     # Delete a project config
@@ -235,7 +238,7 @@ rundev daemon               # The background engine (started at login and by any
 | `l` / `Tab` | Toggle log panel |
 | `c` / `y` | Copy the selected service's logs to the clipboard |
 | `t` | Shell in the service directory with its env (`rundev shell`) |
-| `d` | Deploy the selected project: first press shows what ships, second press confirms |
+| `d` | Deploy the selected URL (each URL is its own repo): first press shows what ships, second press confirms |
 | `Delete` / `Backspace` | Delete the selected project or service (asks first) |
 | `/` | Ask Claude a question |
 | `q` | Quit: `l` leaves everything running, `s` stops everything |

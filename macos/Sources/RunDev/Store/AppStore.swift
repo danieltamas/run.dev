@@ -19,7 +19,7 @@ struct SheetState: Identifiable, Equatable {
         case .editProject(let name): "sheet-project:\(name)"
         case .newService(let name): "sheet-new-service:\(name)"
         case .editService(let name): "sheet-service:\(name)/\(serviceKey)"
-        case .deploy(let name): "sheet-deploy:\(name)"
+        case .deploy(let name): "sheet-deploy:\(name)/\(serviceKey)"
         }
     }
 }
@@ -47,7 +47,7 @@ final class AppStore {
     var settingsPane = "general"
     /// Settings > Proxy and certificates: the daemon's `setup_check` answer, loaded when the pane opens.
     var setupState: ActionResult?
-    /// Per project: the Deploy pill title while a prepared token is alive.
+    /// Per service id: the Deploy pill title while a prepared token is alive.
     var deployTitles: [String: String] = [:]
     var deployTokens: [String: (token: String, expires: Date)] = [:]
     var lastPoll = Date()
@@ -92,7 +92,7 @@ final class AppStore {
     var services: [ServiceItem] { projects.flatMap(\.services) }
     var upCount: Int { services.filter(\.isUp).count }
     var crashed: [ServiceItem] { services.filter { $0.status == "crashed" } }
-    var failedDeploys: [ProjectItem] { projects.filter { $0.deploy?.state == "failed" } }
+    var failedDeploys: [ServiceItem] { services.filter { $0.deploy?.state == "failed" } }
 
     /// "5/6 up", or the first crashed service.
     var health: (text: String, signal: Signal) {
@@ -158,7 +158,7 @@ final class AppStore {
     func followLogs() async {
         guard let connection, panelOpen else { return }
         let sources = Set(projects.flatMap { project in
-            ["deploy:\(project.name)"] + project.services.map { "service:\(project.name)/\($0.name)" }
+            project.services.flatMap { ["service:\(project.name)/\($0.name)", "deploy:\(project.name)/\($0.name)"] }
         })
         let added = sources.subtracting(followedLogs)
         guard !added.isEmpty else { return }
@@ -289,12 +289,13 @@ final class AppStore {
         case .proxy(let event):
             proxyLine = Self.describe(event.proxy)
         case .deploy(let event):
-            guard let name = event.project, let p = projects.firstIndex(where: { $0.name == name }), let deploy = event.deploy else { return }
-            projects[p].deploy = DeployItem(state: deploy.state ?? "", startedMs: deploy.started_ms,
-                                            durationMs: deploy.duration_ms, reason: deploy.reason, countToday: deploy.count_today)
+            guard let project = event.project, let service = event.service, let deploy = event.deploy,
+                  let p = projects.firstIndex(where: { $0.name == project }),
+                  let s = projects[p].services.firstIndex(where: { $0.name == service }) else { return }
+            projects[p].services[s].deploy = DeployItem(deploy)
             if deploy.state != "running" {
-                deployTitles[name] = nil
-                if notifyDeploy { Notifier.post("\(name) deploy \(deploy.state ?? "finished")", deploy.reason ?? "") }
+                deployTitles[projects[p].services[s].id] = nil
+                if notifyDeploy { Notifier.post("\(service) deploy \(deploy.state ?? "finished")", deploy.reason ?? "") }
             }
         case .log(let event):
             appendLogs(source: event.source ?? "", lines: event.lines ?? [])

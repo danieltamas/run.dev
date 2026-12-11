@@ -48,23 +48,42 @@ enum SheetFields {
         ]
     }
 
-    static var deploy: [SheetField] { [
-        SheetField(id: "deploy-branch", binding: "deploy.branch", title: "Branch", detail: "Deploy runs only from this branch",
-                   get: { $0.branch }, set: { $0.branch = $1 }),
-        SheetField(id: "deploy-env", binding: "deploy.env", title: "Environment",
-                   detail: "service: steps get the service env; none: a clean env", get: { $0.deployEnv }, set: { $0.deployEnv = $1 }),
-    ] }
-
-    static func step(_ index: Int) -> [SheetField] {
-        func update(_ draft: inout EditableProject, _ change: (inout EditableProject.Step) -> Void) {
-            if draft.steps.indices.contains(index) { change(&draft.steps[index]) }
+    /// One URL's deploy: branch and env. `key` is the service uid; the YAML keys sit under that service.
+    static func deploy(_ key: String) -> [SheetField] {
+        func at(_ draft: EditableProject) -> EditableProject.Deploy {
+            draft.services.first { $0.uid == key }?.deploy ?? EditableProject.Deploy()
+        }
+        func update(_ draft: inout EditableProject, _ change: (inout EditableProject.Deploy) -> Void) {
+            guard let index = draft.services.firstIndex(where: { $0.uid == key }) else { return }
+            var deploy = draft.services[index].deploy ?? EditableProject.Deploy()
+            change(&deploy)
+            draft.services[index].deploy = deploy
         }
         return [
-            SheetField(id: "step-\(index)-argv", binding: "deploy.steps.*.argv", title: "Step \(index + 1)",
-                       detail: "Command and arguments, run in the repo", get: { $0.steps.indices.contains(index) ? $0.steps[index].argv : "" },
+            SheetField(id: "deploy-branch", binding: "services.*.deploy.branch", title: "Branch", detail: "Deploy runs only from this branch",
+                       get: { at($0).branch }, set: { draft, value in update(&draft) { $0.branch = value } }),
+            SheetField(id: "deploy-env", binding: "services.*.deploy.env", title: "Environment",
+                       detail: "service: steps get the service env; none: a clean env",
+                       get: { at($0).env }, set: { draft, value in update(&draft) { $0.env = value } }),
+        ]
+    }
+
+    static func step(_ key: String, _ index: Int) -> [SheetField] {
+        func at(_ draft: EditableProject) -> EditableProject.Step? {
+            guard let steps = draft.services.first(where: { $0.uid == key })?.deploy?.steps, steps.indices.contains(index) else { return nil }
+            return steps[index]
+        }
+        func update(_ draft: inout EditableProject, _ change: (inout EditableProject.Step) -> Void) {
+            guard let s = draft.services.firstIndex(where: { $0.uid == key }),
+                  draft.services[s].deploy?.steps.indices.contains(index) == true else { return }
+            change(&draft.services[s].deploy!.steps[index])
+        }
+        return [
+            SheetField(id: "step-\(index)-argv", binding: "services.*.deploy.steps.*.argv", title: "Step \(index + 1)",
+                       detail: "Command and arguments, run in the repo", get: { at($0)?.argv ?? "" },
                        set: { draft, value in update(&draft) { $0.argv = value } }),
-            SheetField(id: "step-\(index)-timeout", binding: "deploy.steps.*.timeout_s", title: "Timeout (s)",
-                       get: { $0.steps.indices.contains(index) ? $0.steps[index].timeout : "" },
+            SheetField(id: "step-\(index)-timeout", binding: "services.*.deploy.steps.*.timeout_s", title: "Timeout (s)",
+                       get: { at($0)?.timeout ?? "" },
                        set: { draft, value in update(&draft) { $0.timeout = value } }),
         ]
     }
@@ -80,7 +99,8 @@ enum SheetFields {
         case .newService, .editService:
             return service(sheet.serviceKey)
         case .deploy:
-            return deploy + sheet.draft.steps.flatMap { step($0.index) }
+            let steps = sheet.draft.services.first { $0.uid == sheet.serviceKey }?.deploy?.steps ?? []
+            return deploy(sheet.serviceKey) + steps.flatMap { step(sheet.serviceKey, $0.index) }
         }
     }
 }
@@ -97,8 +117,10 @@ extension AppStore {
     }
 
     func addDeployStep() {
-        guard var sheet = openSheet else { return }
-        sheet.draft.steps.append(EditableProject.Step(index: sheet.draft.steps.count))
+        guard var sheet = openSheet, let s = sheet.draft.services.firstIndex(where: { $0.uid == sheet.serviceKey }) else { return }
+        var deploy = sheet.draft.services[s].deploy ?? EditableProject.Deploy()
+        deploy.steps.append(EditableProject.Step(index: deploy.steps.count))
+        sheet.draft.services[s].deploy = deploy
         self.openSheet = sheet
     }
 
@@ -154,7 +176,7 @@ enum Format {
         switch status {
         case "running": .ok
         case "crashed", "failed": .crit
-        case "starting", "restarting": .warn
+        case "starting", "restarting", "stopping": .warn
         default: .unknown
         }
     }

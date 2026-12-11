@@ -26,6 +26,7 @@ mod client;
 mod core;
 mod daemon;
 mod shell;
+mod target;
 mod tui;
 mod tui_link;
 mod tui_render;
@@ -55,21 +56,23 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Start all (or one) project's services
+    /// Start everything, one URL (`digitap.eu`), or every URL of a project
     Up {
-        project: Option<String>,
+        /// A URL, `project/service`, or a project name
+        target: Option<String>,
     },
-    /// Stop all (or one) project services
+    /// Stop everything, one URL, or every URL of a project
     Down {
-        project: Option<String>,
+        /// A URL, `project/service`, or a project name
+        target: Option<String>,
     },
-    /// Show the last log lines of a service (`project/service`) or a deploy (`deploy:project`)
+    /// Show the last log lines of a URL, or of its last deploy (`deploy:<url>`)
     Logs {
         target: String,
     },
     /// Open a shell in a service directory with the service env (`.env`, YAML, Cloak)
     Shell {
-        /// `project/service`
+        /// A URL or `project/service`
         target: String,
     },
     /// Quick status (non-TUI)
@@ -88,9 +91,10 @@ enum Commands {
     Setup,
     /// Run the background daemon that owns the proxy and the services
     Daemon,
-    /// Deploy a project: show what will ship, then confirm with "y" in this terminal
+    /// Deploy one URL's repo: show what will ship, then confirm with "y" in this terminal
     Deploy {
-        project: String,
+        /// A URL or `project/service` (a project name only when it has one URL)
+        target: String,
     },
     /// Run a worktree of a project next to it at `<branch>.<project domain>`, on free ports
     Preview {
@@ -186,10 +190,10 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         Some(Commands::Daemon) => std::process::exit(daemon::run().await),
-        Some(Commands::Deploy { project }) => Some(cli::run(|| cli::deploy(project, json))),
+        Some(Commands::Deploy { target }) => Some(cli::run(|| cli::deploy(target, json))),
         Some(Commands::Shell { target }) => Some(cli::run(|| shell::shell(target))),
-        Some(Commands::Up { project }) => Some(cli::run(|| cli::up(project.as_deref(), json))),
-        Some(Commands::Down { project }) => Some(cli::run(|| cli::down(project.as_deref(), json))),
+        Some(Commands::Up { target }) => Some(cli::run(|| cli::up(target.as_deref(), json))),
+        Some(Commands::Down { target }) => Some(cli::run(|| cli::down(target.as_deref(), json))),
         Some(Commands::Logs { target }) => Some(cli::run(|| cli::logs(target, json))),
         Some(Commands::Status) => Some(cli::run(|| cli::status(json))),
         Some(Commands::List) => Some(cli::run(|| cli::list(json))),

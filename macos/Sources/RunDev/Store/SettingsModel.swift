@@ -117,7 +117,7 @@ extension AppStore {
         case .editProject(let name): "Edit \(name)"
         case .newService(let name): "New service in \(name)"
         case .editService: "Edit \(sheet.draft.services.first { $0.uid == sheet.serviceKey }?.key ?? "service")"
-        case .deploy(let name): "Deploy steps of \(name)"
+        case .deploy: "Deploy steps of \(sheet.draft.services.first { $0.uid == sheet.serviceKey }?.key ?? "service")"
         }
     }
 
@@ -125,7 +125,7 @@ extension AppStore {
         switch sheet.kind {
         case .newProject: "Writes a new file in the rundev projects folder."
         case .editProject, .newService, .editService: "Saved to the project file; the terminal dashboard sees it at once."
-        case .deploy: "Steps run in order in the repo of the first service."
+        case .deploy: "Steps run in order in this URL's own repo, from its folder."
         }
     }
 

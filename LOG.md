@@ -1,5 +1,27 @@
 # run.dev release log
 
+## 0.4.6 (2026-12-11)
+
+Deploys belong to URLs, not projects. Each URL is its own repo; a project only
+groups the URLs one company runs.
+
+- Deploy is in each URL's menu, and the Deploys tab lists one row per URL.
+  Before, Deploy on a project shipped the repo of whichever of its URLs
+  sorted first.
+- A URL with a `deploy.sh` in its folder deploys with no setup. Custom steps
+  go under the service in the project file (`services.<url>.deploy`) or in
+  Settings, Deploy, one card per URL.
+- `rundev up`, `down`, `logs`, `shell` and `deploy` take a URL:
+  `rundev up digitap.eu`, `rundev deploy https://digitap.eu/`. A project name
+  still starts or stops all of its URLs.
+- In the terminal dashboard, `d` deploys the selected URL.
+- Start, Stop and Restart show "starting...", "stopping..." on the row the
+  moment you press, instead of waiting for the service to answer.
+- A project-level `deploy:` block from 0.4.5 still works for a project with
+  one URL. With several URLs it is refused, with a message naming the URLs.
+- After updating, restart the daemon (Restart in the app footer). An app or
+  CLI never confirms a deploy against an older daemon.
+
 ## 0.4.5 (2026-12-11)
 
 Less work for the menu bar app while its panel is open.
