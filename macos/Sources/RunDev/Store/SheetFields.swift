@@ -147,9 +147,14 @@ enum Format {
         }
     }
     static func color(_ status: String) -> Color { Theme.color(for: signal(status)) }
-    static func time(_ ms: Int) -> String {
+    /// One formatter for every log row: building one per row cost each render a formatter setup (perf audit #12).
+    private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss"
-        return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
+        return formatter
+    }()
+
+    static func time(_ ms: Int) -> String {
+        timeFormatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
     }
 }

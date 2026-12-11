@@ -56,6 +56,8 @@ final class AppStore {
     let about = AboutModel()
 
     @ObservationIgnored private var connection: DaemonConnection?
+    @ObservationIgnored private var starting = false
+    @ObservationIgnored private let inbox = MessageInbox()
     /// CPU and RAM are streamed only while the panel is open: the daemon scans only for subscribers (U6), and a
     /// closed panel must cost close to nothing (perf.sh app, panel closed).
     @ObservationIgnored private var panelOpen = false
@@ -97,16 +99,20 @@ final class AppStore {
     /// Connects (starting the daemon when allowed) and mirrors its state from then on. When the daemon goes away
     /// (an update, a crash), it reconnects with backoff and subscribes again (review C18).
     func start() async {
-        if demo { return }
+        // One reconnect loop at a time: a close during the first connect must not start a second one (perf audit #3).
+        if demo || starting { return }
+        starting = true
+        defer { starting = false }
         var delay = Duration.seconds(1)
         while connection == nil {
-            let link = DaemonConnection()
             do {
-                try await connectStartingDaemon(link)
+                let link = try await connectStartingDaemon()
                 connection = link
                 connectionProblem = nil
-                if panelOpen { await setResourceWatch(true) }
-                await followLogs()
+                if panelOpen {
+                    await setResourceWatch(true)
+                    await followLogs()
+                }
             } catch {
                 connectionProblem = "\(error)"
                 try? await Task.sleep(for: delay)
@@ -127,9 +133,9 @@ final class AppStore {
     }
 
     /// Streams the log of every service and deploy and loads its recent lines, so the Logs tab and the deploy
-    /// log are live (review C17). Called after connecting and when projects change.
+    /// log are live (review C17). Only while the panel is open: a closed panel takes no log traffic (perf audit #1).
     func followLogs() async {
-        guard let connection else { return }
+        guard let connection, panelOpen else { return }
         let sources = Set(projects.flatMap { project in
             ["deploy:\(project.name)"] + project.services.map { "service:\(project.name)/\($0.name)" }
         })
@@ -154,17 +160,23 @@ final class AppStore {
         if logs.count > 500 { logs.removeFirst(logs.count - 500) }
     }
 
-    private func connectStartingDaemon(_ link: DaemonConnection) async throws {
-        let handler: @Sendable (DaemonMessage) -> Void = { [weak self] message in
-            Task { @MainActor in self?.apply(message) }
-        }
-        let linkID = ObjectIdentifier(link)
-        let closed: @Sendable () -> Void = { [weak self] in
-            Task { @MainActor in self?.connectionClosed(linkID) }
+    /// A new link per attempt (a link connects once), off the main actor: the handshake waits up to 3 s.
+    private func connectStartingDaemon() async throws -> DaemonConnection {
+        let inbox = self.inbox
+        let attempt: @Sendable () async throws -> DaemonConnection = { [weak self] in
+            let link = DaemonConnection()
+            let linkID = ObjectIdentifier(link)
+            let closed: @Sendable () -> Void = { Task { @MainActor in self?.connectionClosed(linkID) } }
+            let handler: @Sendable (DaemonMessage) -> Void = { message in
+                if inbox.push(message) { Task { @MainActor in self?.drainInbox() } }
+            }
+            try await Task.detached {
+                try link.connect(client: "app", version: AboutModel.version, onMessage: handler, onClose: closed)
+            }.value
+            return link
         }
         do {
-            try link.connect(client: "app", version: AboutModel.version, onMessage: handler, onClose: closed)
-            return
+            return try await attempt()
         } catch where ProcessInfo.processInfo.environment["RUNDEV_AUTOSTART"] != "0" && !"\(error)".hasSuffix("update Run.dev") {
             // Not for a daemon of another protocol: starting one more would not help, and its "update Run.dev"
             // message must reach the user as it is (review C19).
@@ -172,9 +184,19 @@ final class AppStore {
         }
         for _ in 0..<50 {
             try await Task.sleep(for: .milliseconds(100))
-            if (try? link.connect(client: "app", version: AboutModel.version, onMessage: handler, onClose: closed)) != nil { return }
+            if let link = try? await attempt() { return link }
         }
         throw DaemonError("rundev daemon did not start")
+    }
+
+    /// Applies every queued message in one main-actor turn. After an overflow the queue was dropped, so the
+    /// state comes back whole from a fresh snapshot instead of from a gap.
+    private func drainInbox() {
+        let (messages, overflowed) = inbox.take()
+        for message in messages { apply(message) }
+        if overflowed {
+            Task { if let snapshot = try? await request(["type": "get_snapshot"]) { apply(snapshot) } }
+        }
     }
 
     func request(_ body: sending [String: Any]) async throws -> DaemonMessage {
@@ -253,16 +275,50 @@ final class AppStore {
         case .log(let event):
             appendLogs(source: event.source ?? "", lines: event.lines ?? [])
         case .resources(let event):
+            // One index per event, and a write only for a figure that changed: an unchanged write still
+            // invalidates every view that reads `projects` (perf audit #8).
+            var where_: [String: (Int, Int)] = [:]
+            for p in projects.indices {
+                for s in projects[p].services.indices { where_[projects[p].services[s].id] = (p, s) }
+            }
             for figure in event.services ?? [] {
-                for p in projects.indices {
-                    if let s = projects[p].services.firstIndex(where: { $0.id == figure.id }) {
-                        projects[p].services[s].cpuPermille = figure.cpu_permille ?? 0
-                        projects[p].services[s].rssBytes = figure.rss_bytes ?? 0
-                    }
-                }
+                guard let id = figure.id, let (p, s) = where_[id] else { continue }
+                let cpu = figure.cpu_permille ?? 0, rss = figure.rss_bytes ?? 0
+                if projects[p].services[s].cpuPermille != cpu { projects[p].services[s].cpuPermille = cpu }
+                if projects[p].services[s].rssBytes != rss { projects[p].services[s].rssBytes = rss }
             }
         default:
             break
+        }
+    }
+}
+
+/// Daemon messages on their way to the main actor: one drain task per burst instead of one task per message, and
+/// a bound, so a service that floods its log cannot queue memory faster than the panel applies it (perf audit #1).
+final class MessageInbox: @unchecked Sendable {
+    static let limit = 2000
+    private let lock = NSLock()
+    private var queue: [DaemonMessage] = []
+    private var scheduled = false
+    private var overflowed = false
+
+    /// Queues a message; true when the caller must schedule a drain.
+    func push(_ message: DaemonMessage) -> Bool {
+        lock.withLock {
+            if queue.count >= Self.limit {
+                queue.removeAll(keepingCapacity: true)
+                overflowed = true
+            }
+            queue.append(message)
+            defer { scheduled = true }
+            return !scheduled
+        }
+    }
+
+    func take() -> (messages: [DaemonMessage], overflowed: Bool) {
+        lock.withLock {
+            defer { queue = []; scheduled = false; overflowed = false }
+            return (queue, overflowed)
         }
     }
 }
@@ -295,11 +351,22 @@ enum DaemonLauncher {
 }
 
 extension AppStore {
-    /// The panel appeared or closed: start or stop the resource stream.
+    /// The panel appeared or closed: start or stop the resource and log streams. On open the recent log tail is
+    /// loaded again, so the Logs tab is current without streaming while nobody looks.
     func panelVisible(_ visible: Bool) {
         guard visible != panelOpen else { return }
         panelOpen = visible
-        Task { await setResourceWatch(visible) }
+        Task {
+            await setResourceWatch(visible)
+            if visible {
+                logs = []
+                await followLogs()
+            } else if let connection, !followedLogs.isEmpty {
+                let topics = followedLogs.sorted().map { "logs:\($0)" }
+                followedLogs = []
+                _ = try? await connection.request(["type": "unsubscribe", "topics": topics])
+            }
+        }
     }
 
     fileprivate func setResourceWatch(_ on: Bool) async {

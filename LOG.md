@@ -1,5 +1,17 @@
 # run.dev release log
 
+## 0.4.2 (2026-12-11)
+
+A lighter menu bar app, and the service shell looks like one again.
+
+- `rundev shell` (and `t` in the dashboard, and the shell button in the app)
+  shows the `run.dev:<project>/<service>` prompt tag again, as in 0.3.
+- The menu bar app follows service logs only while its panel is open, applies
+  daemon messages in batches instead of one task each, and drops nothing it
+  cannot rebuild: after a burst it reloads the whole state from the daemon.
+- A request the daemon never answers now fails after 30 seconds instead of
+  waiting forever, and a reconnect can no longer leave an old connection open.
+
 ## 0.4.1 (2026-12-11)
 
 Fixes for the menu bar app, from the first day of use.
