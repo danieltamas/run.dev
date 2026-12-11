@@ -7,7 +7,7 @@
 14a0a053999f88c2b6a1a8418ec2b41270269e5992dee461bd754293b0e2a0e8  macos/Tests/U9Tests/Support.swift  U0: written by Codex 2026-12-10
 25a92870957a5df120560104246071c685f631b0c5f54f1b5eeff10ffe9f9249  macos/Tests/U9Tests/U9Tests.swift  U0: written by Codex 2026-12-10
 6ed4f4ca91600ec078033e7c2e1b92825fa2e4cf80b6878393af156d22f748c2  tests/ACCEPTANCE.md  U0: written by Codex 2026-12-10
-4e30f6b57394e352cf556c3df5efe1ba4dae6afb039563aea24f31e8a462fa19  tests/acceptance/artifacts.py  owner decision 2026-12-10: the image rule covers screenshots; the generated More apps grid, favicon and CSS decoration are exempt
+3d01ccf31e381c304c8125eb089ae7a97331177e163ae3eff3adf39624ff039e  tests/acceptance/artifacts.py  owner decision 2026-12-10: the image rule covers screenshots; the generated More apps grid, favicon and CSS decoration are exempt; owner decision 2026-12-11: the homepage More apps icons are exempt
 03d95dac4f74f3259998107a959984e05d3429d26c0a2ebd646de405db54d7ae  tests/acceptance/fixtures/impeccable-baseline.json  U0: impeccable detect baseline of index.html, frozen 2026-12-10
 445d08de6f1e28295cab4da2afbc8c05cef6c4066011f15882434929a0097251  tests/acceptance/lib.sh  U0: gate harness, written by the implementer 2026-12-10
 818b76b63c5e8e052af254174958e4844a1284aa8e1ac78fedaee0e0242ea809  tests/acceptance/packaging.py  U0: written by Codex 2026-12-10

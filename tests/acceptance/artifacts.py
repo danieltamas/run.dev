@@ -88,6 +88,10 @@ def images(repo, *manifests):
             # Generated More apps grid, owner decision 2026-12-10.
             # Prefer the generator's closing marker; never cross the next section.
             text = re.sub(r"(?ms)^## More apps[ \t]*\n.*?(?=^<!-- registry:apps:end -->|^## |\Z)", "", text)
+        elif document == "index.html":
+            # Registry icons in More apps, owner decision 2026-12-11.
+            # Never cross another section boundary.
+            text = re.sub(r"""(?is)<section\b[^>]*\sid=["']more-apps["'][^>]*>(?:(?!</?section\b).)*</section\s*>""", "", text)
         refs = references(text, screenshots_only=document == "index.html")
         assert refs, document + " references no images"
         for ref in sorted(refs):
