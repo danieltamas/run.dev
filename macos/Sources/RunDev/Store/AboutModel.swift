@@ -8,7 +8,7 @@ import Observation
 final class AboutModel {
     /// The app version: Info.plist when bundled, else the version this source tree builds (Cargo.toml).
     nonisolated static let version: String = {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.4.4"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.4.5"
     }()
     nonisolated static let repo = "danieltamas/run.dev"
     static let checkInterval: TimeInterval = 15 * 60

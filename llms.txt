@@ -2,7 +2,7 @@
 
 > AI-native local dev environment. One dashboard. All your services. Zero config files to babysit.
 
-Current version: 0.4.4
+Current version: 0.4.5
 
 run.dev (binary: `rundev`) is a single Rust binary that replaces MAMP, nginx configs, and Docker Compose for local development. It provides a TUI dashboard, automatic local domains with real HTTPS, a reverse proxy, process management, and AI-powered crash diagnosis via Claude.
 
