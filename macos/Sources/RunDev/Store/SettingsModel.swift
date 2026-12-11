@@ -13,8 +13,9 @@ extension AppStore {
     }
 
     var openAtLogin: Bool {
-        get { SMAppService.mainApp.status == .enabled }
+        get { _ = settingsRevision; return SMAppService.mainApp.status == .enabled }
         set {
+            defer { settingsRevision += 1 }
             do {
                 if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             } catch {
@@ -24,19 +25,19 @@ extension AppStore {
     }
 
     var notifyCrash: Bool {
-        get { UserDefaults.standard.object(forKey: "notifyCrash") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "notifyCrash") }
+        get { _ = settingsRevision; return UserDefaults.standard.object(forKey: "notifyCrash") as? Bool ?? true }
+        set { settingsRevision += 1; UserDefaults.standard.set(newValue, forKey: "notifyCrash") }
     }
 
     var notifyDeploy: Bool {
-        get { UserDefaults.standard.object(forKey: "notifyDeploy") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "notifyDeploy") }
+        get { _ = settingsRevision; return UserDefaults.standard.object(forKey: "notifyDeploy") as? Bool ?? true }
+        set { settingsRevision += 1; UserDefaults.standard.set(newValue, forKey: "notifyDeploy") }
     }
 
     /// D12: `remember_cloak_unlock` in `$RUNDEV_HOME/config.yaml`; the daemon reads it on change.
     var rememberCloakUnlock: Bool {
-        get { GlobalConfig.read()["remember_cloak_unlock"] == "true" }
-        set { GlobalConfig.write("remember_cloak_unlock", newValue ? "true" : "false") }
+        get { _ = settingsRevision; return GlobalConfig.read()["remember_cloak_unlock"] == "true" }
+        set { settingsRevision += 1; GlobalConfig.write("remember_cloak_unlock", newValue ? "true" : "false") }
     }
 
     func isCloakProtected(_ project: ProjectItem) -> Bool {
@@ -62,10 +63,52 @@ extension AppStore {
         }
     }
 
+    /// Stars the repository with the owner's own logged-in `gh`, as Agencil does (RepoStar): no browser, nothing
+    /// sent anywhere else. GitHub answers 204 on success; anything else leaves the offer up with the reason.
     func star() {
-        starred = true
-        UserDefaults.standard.set(true, forKey: "starred")
-        NSWorkspace.shared.open(URL(string: "https://github.com/\(AboutModel.repo)")!)
+        guard !starring else { return }
+        starring = true
+        Task {
+            let status = await Self.gh(["api", "-i", "-X", "PUT", "user/starred/\(AboutModel.repo)"])
+            starring = false
+            if status == 204 {
+                starred = true
+                UserDefaults.standard.set(true, forKey: "starred")
+            } else {
+                banner = "Could not star \(AboutModel.repo): is gh installed and logged in?"
+            }
+        }
+    }
+
+    /// Asks GitHub once per launch whether the owner already starred it, so a star given elsewhere hides the offer.
+    func refreshStar() async {
+        guard !starred, !demo else { return }
+        if await Self.gh(["api", "-i", "user/starred/\(AboutModel.repo)"]) == 204 {
+            starred = true
+            UserDefaults.standard.set(true, forKey: "starred")
+        }
+    }
+
+    /// Runs `gh` off the main actor and returns the HTTP status on `gh api -i`'s first line.
+    nonisolated static func gh(_ arguments: [String]) async -> Int? {
+        await Task.detached {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["gh"] + arguments
+            var environment = ProcessInfo.processInfo.environment
+            environment["GH_HOST"] = "github.com"
+            environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + (environment["PATH"] ?? "/usr/bin:/bin")
+            process.environment = environment
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            guard (try? process.run()) != nil else { return nil }
+            let output = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            let line = String(decoding: output, as: UTF8.self).split(whereSeparator: \.isNewline).first ?? ""
+            guard line.hasPrefix("HTTP/") else { return nil }
+            return line.split(separator: " ").dropFirst().first.flatMap { Int($0) }
+        }.value
     }
 
     func sheetTitle(_ sheet: SheetState) -> String {
@@ -73,6 +116,7 @@ extension AppStore {
         case .newProject: "New project"
         case .editProject(let name): "Edit \(name)"
         case .newService(let name): "New service in \(name)"
+        case .editService: "Edit \(sheet.draft.services.first { $0.uid == sheet.serviceKey }?.key ?? "service")"
         case .deploy(let name): "Deploy steps of \(name)"
         }
     }
@@ -80,7 +124,7 @@ extension AppStore {
     func sheetDetail(_ sheet: SheetState) -> String? {
         switch sheet.kind {
         case .newProject: "Writes a new file in the rundev projects folder."
-        case .editProject, .newService: "Saved to the project file; the terminal dashboard sees it at once."
+        case .editProject, .newService, .editService: "Saved to the project file; the terminal dashboard sees it at once."
         case .deploy: "Steps run in order in the repo of the first service."
         }
     }
@@ -137,15 +181,3 @@ enum AppLifecycle {
     }
 }
 
-enum MoreApps {
-    struct App { let name: String; let line: String; let url: String }
-    static let all = [
-        App(name: "Agencil", line: "A council of coding agents in the menu bar", url: "https://github.com/danieltamas/agencil"),
-        App(name: "MacMax", line: "Keeps your Mac fast", url: "https://github.com/danieltamas/macmax"),
-        App(name: "Bton", line: "Your team's pull requests, one button away", url: "https://github.com/danieltamas/bton"),
-    ]
-
-    @MainActor static func open(_ app: App) {
-        if let url = URL(string: app.url) { NSWorkspace.shared.open(url) }
-    }
-}

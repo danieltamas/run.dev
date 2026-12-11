@@ -8,7 +8,7 @@ import RunDevCore
 
 /// The open sheet: which form, the draft it edits, and the revision it loaded (for `stale`).
 struct SheetState: Identifiable, Equatable {
-    enum Kind: Equatable { case newProject, editProject(String), newService(String), deploy(String) }
+    enum Kind: Equatable { case newProject, editProject(String), newService(String), editService(String), deploy(String) }
     var kind: Kind
     var draft: EditableProject
     var revision: String
@@ -18,6 +18,7 @@ struct SheetState: Identifiable, Equatable {
         case .newProject: "sheet-new-project"
         case .editProject(let name): "sheet-project:\(name)"
         case .newService(let name): "sheet-new-service:\(name)"
+        case .editService(let name): "sheet-service:\(name)/\(serviceKey)"
         case .deploy(let name): "sheet-deploy:\(name)"
         }
     }
@@ -52,8 +53,13 @@ final class AppStore {
     var lastPoll = Date()
     var proxyLine = "Waiting for the rundev daemon"
     var starred = UserDefaults.standard.bool(forKey: "starred")
+    var starring = false
+    /// Settings kept outside the store (UserDefaults, config.yaml, login items) read this, so a write redraws them.
+    var settingsRevision = 0
     let inFlight = InFlightActions()
     let about = AboutModel()
+    /// Settings > More apps, read from the owner's registry as Agencil reads it; inert in the demo state.
+    @ObservationIgnored let apps: MoreAppsStore
 
     @ObservationIgnored private var connection: DaemonConnection?
     @ObservationIgnored private var starting = false
@@ -68,6 +74,7 @@ final class AppStore {
 
     init(demo: Bool = false) {
         self.demo = demo
+        apps = demo ? MoreAppsStore.demo(now: DemoStore.now) : MoreAppsStore(directory: rundevHome())
     }
 
     var services: [ServiceItem] { projects.flatMap(\.services) }

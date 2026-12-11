@@ -28,8 +28,7 @@ extension AppStore {
         let visible = Dictionary(grouping: visibleServices, by: \.project)
         return projects.flatMap { project -> [ServiceEntry] in
             guard let shown = visible[project.name] else { return [] }
-            let heading = ServiceEntry.project(name: project.name, up: project.services.filter(\.isUp).count, total: project.services.count)
-            return [heading] + shown.map(ServiceEntry.service)
+            return [ServiceEntry.project(project)] + shown.map(ServiceEntry.service)
         }
     }
 
@@ -37,16 +36,33 @@ extension AppStore {
         services.filter { !$0.domain.isEmpty && (filter != "live" || $0.isUp) && matches($0.domain) }
     }
 
+    /// The Deploys tab records runs: each project's last deploy, newest first. Starting one is in the project's menu.
     var visibleDeployProjects: [ProjectItem] {
         projects.filter { project in
-            project.config.hasDeploy && (filter != "failed" || project.deploy?.state == "failed") && matches(project.name)
+            project.deploy?.startedMs != nil && (filter != "failed" || project.deploy?.state == "failed") && matches(project.name)
         }
+        .sorted { ($0.deploy?.startedMs ?? 0) > ($1.deploy?.startedMs ?? 0) }
     }
 
     var visibleLogs: [LogItem] {
         logs.reversed().filter { line in
-            (filter != "errors" || line.stream == "stderr") && (matches(line.text) || matches(line.source))
+            !line.text.trimmingCharacters(in: .whitespaces).isEmpty
+                && (filter != "errors" || line.stream == "stderr") && (matches(line.text) || matches(line.source))
         }
+    }
+
+    /// The visible lines, newest first, with each run of lines from one source under one heading: a dev server's
+    /// start banner reads as one block, not ten rows that repeat the same source and second.
+    var visibleLogGroups: [LogGroup] {
+        var groups: [LogGroup] = []
+        for line in visibleLogs {
+            if let last = groups.indices.last, groups[last].source == line.source {
+                groups[last].lines.insert(line, at: 0)
+            } else {
+                groups.append(LogGroup(source: line.source, lines: [line]))
+            }
+        }
+        return groups
     }
 
     var deploysToday: Int {

@@ -105,7 +105,7 @@ struct PanelList: View {
             } else {
                 RowStack(items: store.groupedServices) { entry in
                     switch entry {
-                    case .project(let name, let up, let total): ProjectHeading(name: name, up: up, total: total)
+                    case .project(let project): ProjectHeading(store: store, project: project)
                     case .service(let service): ServiceRow(store: store, service: service)
                     }
                 } header: { EmptyView() }
@@ -118,15 +118,16 @@ struct PanelList: View {
             }
         case .deploys:
             if store.visibleDeployProjects.isEmpty {
-                PanelEmpty(symbol: "arrow.up.circle", title: "No deploys", detail: "Add deploy steps to a project in Settings > Deploy.")
+                PanelEmpty(symbol: "arrow.up.circle", title: "No deploys yet",
+                           detail: "Deploy a project from its menu in the Services tab; each run shows here.")
             } else {
-                RowStack(items: store.visibleDeployProjects) { DeployRow(store: store, project: $0) } header: { EmptyView() }
+                RowStack(items: store.visibleDeployProjects) { DeployRunRow(store: store, project: $0) } header: { EmptyView() }
             }
         case .logs:
             if store.visibleLogs.isEmpty {
                 PanelEmpty(symbol: "text.alignleft", title: "No log lines yet", detail: "Service output shows here as it arrives.")
             } else {
-                RowStack(items: store.visibleLogs) { LogRow(line: $0) } header: { EmptyView() }
+                RowStack(items: store.visibleLogGroups) { LogGroupRow(group: $0) } header: { EmptyView() }
             }
         }
     }

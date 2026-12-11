@@ -1,7 +1,7 @@
 # SHA-256 of every acceptance test file. Format: <sha256>  <path>  <reason>. The implementer never edits tests;
 # a changed test needs a new hash and a reason here (docs/PLAN.md U0, scripts/check.sh hashes).
 14a0a053999f88c2b6a1a8418ec2b41270269e5992dee461bd754293b0e2a0e8  macos/Tests/U10Tests/Support.swift  U0: written by Codex 2026-12-10
-3409f8580ede7775869132ab53543f567ab9ac9a5e715d2648fc289255efb730  macos/Tests/U10Tests/U10Tests.swift  U0: written by Codex 2026-12-10
+5931fb9210045d4dac1d58583dd2db9ae7ece16e489c2e755b417f08dc51313e  macos/Tests/U10Tests/U10Tests.swift  U0: written by Codex 2026-12-10; owner decision 2026-12-11: projects have no domain field in the app
 14a0a053999f88c2b6a1a8418ec2b41270269e5992dee461bd754293b0e2a0e8  macos/Tests/U8Tests/Support.swift  U0: written by Codex 2026-12-10
 4f245668e826deed6d89eae3156e9c17fa0838194b97df640f5307dc8bf42e05  macos/Tests/U8Tests/U8Tests.swift  U0: written by Codex 2026-12-10
 14a0a053999f88c2b6a1a8418ec2b41270269e5992dee461bd754293b0e2a0e8  macos/Tests/U9Tests/Support.swift  U0: written by Codex 2026-12-10

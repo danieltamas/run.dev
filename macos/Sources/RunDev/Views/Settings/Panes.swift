@@ -31,15 +31,19 @@ struct ProjectsPane: View {
         ChipButton(title: "New project", prominent: true, symbol: "plus") { store.openNewProject() }
             .probe("new-project")
         ForEach(store.projects) { project in
-            SettingsCard(title: project.name, detail: project.domain) {
-                ChipButton(title: "Edit", symbol: "pencil") { store.openEditProject(project.name) }
+            SettingsCard(title: project.name, detail: project.services.count == 1 ? "1 service" : "\(project.services.count) services") {
+                ChipButton(title: "Rename", symbol: "pencil") { store.openEditProject(project.name) }
                     .probe("edit", row: project.row)
             } content: {
                 VStack(alignment: .leading, spacing: Space.s) {
                     ForEach(project.config.services) { service in
                         SettingsRow(title: service.key, detail: "\(service.command)  :\(service.port)") {
-                            Text(service.subdomain.isEmpty ? project.domain : "\(service.subdomain).\(project.domain)")
-                                .font(.house.mono).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                            HStack(spacing: Space.s) {
+                                Text(project.services.first { $0.name == service.key }?.domain ?? service.subdomain)
+                                    .font(.house.mono).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                                ChipButton(title: "Edit", symbol: "pencil") { store.openEditService(project.name, service.uid) }
+                                    .probe("edit-service-\(service.key)", row: project.row)
+                            }
                         }
                         .probe("service-\(service.key)", row: project.row, role: "row", binding: "services.*")
                     }
@@ -146,18 +150,6 @@ struct AgentAccessPane: View {
         SettingsCard(title: "Status as JSON") { InstallLine(command: "rundev status --json") }
         SettingsCard(title: "Logs of one service") { InstallLine(command: "rundev logs <project>/<service> --json") }
         SettingsCard(title: "The agent skill", detail: "Copy rundev/SKILL.md into a project so its agent knows the commands.") { EmptyView() }
-    }
-}
-
-struct MoreAppsPane: View {
-    var body: some View {
-        PaneHeader(symbol: "square.grid.2x2", eyebrow: "More apps", color: Theme.accent2, title: "More apps",
-                   detail: "Small Mac tools from the same workshop.")
-        ForEach(MoreApps.all, id: \.name) { app in
-            SettingsRow(title: app.name, detail: app.line) {
-                LinkButton(title: "Open") { MoreApps.open(app) }
-            }
-        }
     }
 }
 

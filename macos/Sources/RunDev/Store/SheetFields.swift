@@ -16,10 +16,8 @@ struct SheetField: Identifiable {
 
 enum SheetFields {
     static var project: [SheetField] { [
-        SheetField(id: "project-name", binding: "name", title: "Name", detail: "The file name in the projects folder",
+        SheetField(id: "project-name", binding: "name", title: "Name", detail: "Groups its services; the file name in the projects folder",
                    get: { $0.name }, set: { $0.name = $1 }),
-        SheetField(id: "project-domain", binding: "domain", title: "Domain", detail: "Services answer on <subdomain>.<domain>",
-                   get: { $0.domain }, set: { $0.domain = $1 }),
     ] }
 
     static func service(_ key: String) -> [SheetField] {
@@ -38,7 +36,8 @@ enum SheetFields {
                        get: { at($0).command }, set: { draft, value in update(&draft) { $0.command = value } }),
             SheetField(id: "service-\(key)-port", binding: "services.*.port", title: "Port",
                        get: { at($0).port }, set: { draft, value in update(&draft) { $0.port = value } }),
-            SheetField(id: "service-\(key)-subdomain", binding: "services.*.subdomain", title: "Subdomain",
+            SheetField(id: "service-\(key)-subdomain", binding: "services.*.subdomain", title: "Domain",
+                       detail: "The address it answers on, such as digitap.eu or api.digitap.eu",
                        get: { at($0).subdomain }, set: { draft, value in update(&draft) { $0.subdomain = value } }),
             SheetField(id: "service-\(key)-node", binding: "services.*.node_version", title: "Node version",
                        detail: "Optional; runs the command through nvm", get: { at($0).nodeVersion },
@@ -73,9 +72,12 @@ enum SheetFields {
     /// The fields the open sheet shows, in order.
     static func fields(for sheet: SheetState) -> [SheetField] {
         switch sheet.kind {
-        case .newProject, .editProject:
+        // Editing a project renames it; its services each have their own Edit. A new project starts with its first service.
+        case .editProject:
+            return project
+        case .newProject:
             return project + sheet.draft.services.flatMap { service($0.uid) }
-        case .newService:
+        case .newService, .editService:
             return service(sheet.serviceKey)
         case .deploy:
             return deploy + sheet.draft.steps.flatMap { step($0.index) }
@@ -130,6 +132,16 @@ enum Format {
     }
     /// Renders pin this so README images match on any machine; the app uses the user's locale.
     static var locale = Locale.current
+    /// "13:42, 1 m 12 s": when a deploy started and how long it took; "running since 13:42" while it runs.
+    static func deployWhen(_ deploy: DeployItem?) -> String {
+        guard let deploy, let started = deploy.startedMs else { return "" }
+        let at = time(started).prefix(5)
+        if deploy.state == "running" { return "running since \(at)" }
+        guard let ms = deploy.durationMs else { return String(at) }
+        let seconds = ms / 1000
+        return seconds >= 60 ? "\(at), \(seconds / 60) m \(seconds % 60) s" : "\(at), \(seconds) s"
+    }
+
     static func cpu(_ permille: Int) -> String { String(format: "%.1f%%", Double(permille) / 10) }
     /// CPU and RAM of a running service; a stopped or crashed one has no process to measure.
     static func usage(_ service: ServiceItem) -> String {

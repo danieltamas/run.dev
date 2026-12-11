@@ -16,6 +16,7 @@ struct RunDevApp: App {
             await store.start()
             await store.about.check()
             Notifier.prepare()
+            await store.refreshStar()
         }
         Task { @MainActor in
             // The shared release check: at most every 15 minutes (AboutModel backs off on 403 and 429).

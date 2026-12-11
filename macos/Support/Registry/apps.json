@@ -1,0 +1,189 @@
+{
+  "schema": 1,
+  "updated": "2026-12-11T11:25:05Z",
+  "apps": [
+    {
+      "id": "macmax",
+      "name": "MacMax",
+      "kind": "menu-bar",
+      "platform": "macOS",
+      "pitch": "Why is my Mac slow? One answer, from the menu bar.",
+      "detail": "Shows what is using your Mac, checks it on a schedule, and tells you what to close, what to clean and whether your VPN is really on.",
+      "repo": "danieltamas/macmax",
+      "site": null,
+      "icon": "icons/macmax.png",
+      "iconShape": "macos",
+      "install": "brew install --cask danieltamas/tap/macmax",
+      "mac": {
+        "bundleId": "ro.danieltamas.macmax",
+        "sourceKey": "MacMaxSource"
+      },
+      "hue": {
+        "dark": "#27C4B0",
+        "light": "#008760"
+      },
+      "latest": {
+        "version": "0.5.1",
+        "tag": "v0.5.1",
+        "publishedAt": "2026-11-30T17:31:51Z",
+        "url": "https://github.com/danieltamas/macmax/releases/tag/v0.5.1"
+      }
+    },
+    {
+      "id": "bton",
+      "name": "Bton",
+      "kind": "menu-bar",
+      "platform": "macOS",
+      "pitch": "Pull requests that move themselves.",
+      "detail": "Runs your team's review flow with coding agents, Claude Code, Codex or any CLI, from the menu bar.",
+      "repo": "danieltamas/bton",
+      "site": null,
+      "icon": "icons/bton.png",
+      "iconShape": "macos",
+      "install": "brew install --cask danieltamas/tap/bton",
+      "mac": {
+        "bundleId": "ro.danieltamas.bton",
+        "sourceKey": "BtonSource"
+      },
+      "hue": {
+        "dark": "#5EE6E0",
+        "light": "#0B7F86"
+      },
+      "latest": {
+        "version": "0.46.1",
+        "tag": "v0.46.1",
+        "publishedAt": "2026-12-10T19:44:14Z",
+        "url": "https://github.com/danieltamas/bton/releases/tag/v0.46.1"
+      }
+    },
+    {
+      "id": "rmj",
+      "name": "RMJ",
+      "kind": "menu-bar",
+      "platform": "macOS",
+      "pitch": "Run My Job: your builds and tests, on your boxes.",
+      "detail": "Sends the builds and test suites your agents start to the Linux boxes on your tailnet, and shows every run in one place.",
+      "repo": "danieltamas/runmyjob",
+      "site": null,
+      "icon": "icons/rmj.png",
+      "iconShape": "macos",
+      "install": "brew install --cask danieltamas/tap/rmj",
+      "mac": {
+        "bundleId": "ro.danieltamas.rmj",
+        "sourceKey": "RMJSource"
+      },
+      "hue": {
+        "dark": "#5AA9FF",
+        "light": "#1F6FD1"
+      },
+      "latest": {
+        "version": "0.18.1",
+        "tag": "v0.18.1",
+        "publishedAt": "2026-11-29T21:38:01Z",
+        "url": "https://github.com/danieltamas/runmyjob/releases/tag/v0.18.1"
+      }
+    },
+    {
+      "id": "axon",
+      "name": "Axon",
+      "kind": "terminal",
+      "platform": "macOS and Linux",
+      "pitch": "Your coding agents, on one bus.",
+      "detail": "Lets Claude Code, Codex, OpenCode and Hermes see and talk to each other, and shows what each one does and costs. Fully local.",
+      "repo": "danieltamas/axon",
+      "site": null,
+      "icon": "icons/axon.png",
+      "iconShape": "macos",
+      "install": "brew install danieltamas/tap/axon",
+      "mac": null,
+      "hue": {
+        "dark": "#4ADE80",
+        "light": "#15803D"
+      },
+      "latest": {
+        "version": "0.4.9",
+        "tag": "v0.4.9",
+        "publishedAt": "2026-10-25T09:25:04Z",
+        "url": "https://github.com/danieltamas/axon/releases/tag/v0.4.9"
+      }
+    },
+    {
+      "id": "rundev",
+      "name": "Run.dev",
+      "kind": "menu-bar",
+      "platform": "macOS and Linux",
+      "pitch": "Every local service, one menu bar.",
+      "detail": "A menu bar app and a terminal dashboard on one engine: they start and watch every project's services, with real HTTPS .local domains and one-press deploys.",
+      "repo": "danieltamas/run.dev",
+      "site": "https://getrun.dev",
+      "icon": "icons/rundev-2.png",
+      "iconShape": "macos",
+      "install": "brew install --cask danieltamas/tap/rundev",
+      "mac": {
+        "bundleId": "ro.danieltamas.rundev",
+        "sourceKey": "RunDevSource"
+      },
+      "hue": {
+        "dark": "#45C8D4",
+        "light": "#0A7C93"
+      },
+      "latest": {
+        "version": "0.4.2",
+        "tag": "v0.4.2",
+        "publishedAt": "2026-12-11T11:24:15Z",
+        "url": "https://github.com/danieltamas/run.dev/releases/tag/v0.4.2"
+      }
+    },
+    {
+      "id": "cloak",
+      "name": "Cloak",
+      "kind": "terminal",
+      "platform": "CLI and VS Code",
+      "pitch": "Keep .env secrets away from AI agents.",
+      "detail": "Agents see sandbox values, you see the real ones, and your app still runs with real credentials. Encrypted vault, Touch ID.",
+      "repo": "danieltamas/cloak",
+      "site": "https://getcloak.dev",
+      "icon": "icons/cloak.png",
+      "iconShape": "full-bleed",
+      "install": "curl -fsSL https://getcloak.dev/install.sh | sh",
+      "mac": null,
+      "hue": {
+        "dark": "#5B9BFF",
+        "light": "#2457C5"
+      },
+      "latest": {
+        "version": "0.4.5",
+        "tag": "v0.4.5",
+        "publishedAt": "2026-07-06T08:59:07Z",
+        "url": "https://github.com/danieltamas/cloak/releases/tag/v0.4.5"
+      }
+    },
+    {
+      "id": "agencil",
+      "name": "Agencil",
+      "kind": "menu-bar",
+      "platform": "macOS",
+      "pitch": "A council of coding agents, on your own subscriptions.",
+      "detail": "Ask any agent, or convene several to answer blind, argue and settle on a recorded verdict, from the menu bar.",
+      "repo": "danieltamas/agencil",
+      "site": null,
+      "icon": "icons/agencil.png",
+      "iconShape": "macos",
+      "install": "brew install --cask danieltamas/tap/agencil",
+      "mac": {
+        "bundleId": "ro.danieltamas.agencil",
+        "sourceKey": "AgencilSource"
+      },
+      "hue": {
+        "dark": "#A98BFF",
+        "light": "#5B45D6"
+      },
+      "latest": {
+        "version": "0.8.5",
+        "tag": "v0.8.5",
+        "publishedAt": "2026-12-01T10:30:12Z",
+        "url": "https://github.com/danieltamas/agencil/releases/tag/v0.8.5"
+      }
+    }
+  ]
+}

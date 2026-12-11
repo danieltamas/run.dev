@@ -17,14 +17,27 @@ enum PanelTab: String, CaseIterable, Identifiable {
     }
 }
 
+/// Consecutive log lines from one source, oldest first inside the group.
+struct LogGroup: Identifiable {
+    let source: String
+    var lines: [LogItem]
+    var id: Int { lines.first?.id ?? 0 }
+    /// "DIGITAP/carpathlabs.ro" or "deploy ANAF": the source without its wire prefix.
+    var title: String {
+        if source.hasPrefix("service:") { return String(source.dropFirst("service:".count)) }
+        if source.hasPrefix("deploy:") { return "deploy " + source.dropFirst("deploy:".count) }
+        return source
+    }
+}
+
 /// One row of the Services tab: a project heading or a service under it.
 enum ServiceEntry: Identifiable {
-    case project(name: String, up: Int, total: Int)
+    case project(ProjectItem)
     case service(ServiceItem)
 
     var id: String {
         switch self {
-        case .project(let name, _, _): "project:\(name)"
+        case .project(let project): project.row
         case .service(let service): service.row
         }
     }
@@ -137,7 +150,10 @@ struct EditableProject: Equatable {
 
     /// The `config` object an `edit` request sends.
     var json: [String: Any] {
-        var object: [String: Any] = ["name": name, "domain": domain]
+        // A project is only the name over its services, so the app never asks for a project domain. The YAML keeps
+        // the key: an existing one is saved unchanged; a new project takes its first service's domain.
+        let firstDomain = services.first.map { $0.subdomain.contains(".") ? $0.subdomain : $0.key } ?? ""
+        var object: [String: Any] = ["name": name, "domain": domain.isEmpty ? firstDomain : domain]
         var services: [String: Any] = [:]
         for service in self.services {
             var entry: [String: Any] = ["path": service.path, "command": service.command,

@@ -85,7 +85,7 @@ struct SettingsPaneView: View {
             case .cloak: CloakPane(store: store)
             case .notifications: NotificationsPane(store: store)
             case .agentAccess: AgentAccessPane()
-            case .moreApps: MoreAppsPane()
+            case .moreApps: MoreAppsPane(store: store)
             case .about: AboutPane(store: store)
             }
         }

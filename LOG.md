@@ -1,5 +1,22 @@
 # run.dev release log
 
+## 0.4.3 (2026-12-11)
+
+The menu bar panel, reworked after a day of use.
+
+- Each service has one actions menu (start or stop, restart, open its domain,
+  a shell with its env, diagnose) instead of four buttons, and a running
+  service shows its CPU, memory and port in the room they took.
+- Deploy moved to the project's menu in the Services tab; the Deploys tab now
+  only records runs: how each ended, when, and how long it took.
+- Logs are grouped by service, blank lines are gone, and links are clickable.
+- Star on GitHub stars the repository with your own `gh` login, without
+  opening a browser. The footer is one row: no poll age, no terminal badge.
+- Settings: More apps lists the registry's apps with icons, versions and
+  install lines, as Agencil does. A project is just a name over its services:
+  Rename edits the name, and each service has its own Edit. The Cloak
+  "Remember unlock" switch (and the other switches) now stay where you put them.
+
 ## 0.4.2 (2026-12-11)
 
 A lighter menu bar app, and the service shell looks like one again.

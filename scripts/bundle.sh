@@ -43,6 +43,8 @@ cp "$swift_bin/RunDev" "$app/Contents/MacOS/RunDev"
 cp "$repo/target/release/rundev" "$app/Contents/Resources/rundev"
 cp "$repo/macos/Support/install.sh" "$app/Contents/Resources/install.sh"
 cp "$repo/Brand/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
+# Settings > More apps: the registry snapshot (scripts/registry-snapshot.sh), full on first launch and offline.
+cp -R "$repo/macos/Support/Registry" "$app/Contents/Resources/"
 sed -e "s/__VERSION__/$version/g" -e "s/__SOURCE__/zip/" "$repo/macos/Support/Info.plist" > "$app/Contents/Info.plist"
 chmod 755 "$app/Contents/MacOS/RunDev" "$app/Contents/Resources/rundev" "$app/Contents/Resources/install.sh"
 chmod 644 "$app/Contents/Info.plist" "$app/Contents/Resources/AppIcon.icns"

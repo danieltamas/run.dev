@@ -52,6 +52,12 @@ extension AppStore {
 
     /// First press: preflight and a 10 s token. Second press within the token's life: confirm. A press while
     /// the deploy runs starts nothing.
+    /// Drops a prepared deploy: the confirm pill goes away and the token is never used.
+    func cancelDeploy(_ name: String) {
+        deployTokens[name] = nil
+        deployTitles[name] = nil
+    }
+
     func deployPress(_ name: String) async {
         guard let project = projects.first(where: { $0.name == name }) else { return }
         if project.deploy?.state == "running" { return }
@@ -139,6 +145,13 @@ extension AppStore {
         banner = nil
     }
 
+    /// One service's own sheet: its folder, command, port, domain, node version and env.
+    func openEditService(_ name: String, _ uid: String) {
+        guard let project = projects.first(where: { $0.name == name }) else { return }
+        openSheet = SheetState(kind: .editService(name), draft: project.config, revision: project.revision, serviceKey: uid)
+        banner = nil
+    }
+
     func openNewService(_ name: String) {
         guard let project = projects.first(where: { $0.name == name }) else { return }
         var draft = project.config
@@ -168,7 +181,7 @@ extension AppStore {
         let name: String
         switch current.kind {
         case .newProject: name = current.draft.name
-        case .editProject(let n), .newService(let n), .deploy(let n): name = n
+        case .editProject(let n), .newService(let n), .editService(let n), .deploy(let n): name = n
         }
         if let problem = current.draft.problem {
             banner = problem

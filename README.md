@@ -24,21 +24,30 @@ Close both and your services keep running; the daemon starts again at login with
 
 ## The menu bar
 
-<p align="center">
-  <img src="docs/media/app/rundev-panel-deploys.png" alt="The Deploys tab of the menu bar panel" width="404" />
-  &nbsp;
-  <img src="docs/media/app/solidGlassLight-panel-services.png" alt="The menu bar panel in the light look" width="404" />
-</p>
+<table>
+  <tr>
+    <td valign="top" width="50%"><b>Domains</b><br>Every <code>.local</code> address and what answers on it.<br><br>
+      <img src="docs/media/app/rundev-panel-domains.png" alt="The Domains tab: each .local domain with the service and port behind it" width="100%" /></td>
+    <td valign="top" width="50%"><b>Logs</b><br>Every service's output, grouped by service, links clickable.<br><br>
+      <img src="docs/media/app/rundev-panel-logs.png" alt="The Logs tab: lines grouped under their service, stderr in red" width="100%" /></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>Deploys</b><br>Each run: how it ended, when, how long.<br><br>
+      <img src="docs/media/app/rundev-panel-deploys.png" alt="The Deploys tab: the last run of each project" width="100%" /></td>
+    <td valign="top"><b>Light look</b><br>For a light menu bar.<br><br>
+      <img src="docs/media/app/solidGlassLight-panel-services.png" alt="The menu bar panel in the light look" width="100%" /></td>
+  </tr>
+</table>
 
-- What needs you first: a crashed service shows its last error line and a diagnose button.
-- Start, stop, restart, open a shell with the service env, open its domain.
+- What needs you first: a crashed service shows its last error line.
+- One menu per service: start or stop, restart, open its domain, a shell with its env, diagnose. Deploy is in the project's menu.
 - Four tabs: Services, Domains, Deploys, Logs, each with search and filters.
 - Settings edit the same project files the terminal dashboard uses; an edit made in the terminal
   meanwhile is reloaded, never overwritten.
 
 ## Deploy
 
-Add deploy steps to a project (Settings, Projects, or the project YAML). The first press shows the branch
+Add deploy steps to a project (Settings, Deploy, or the project YAML), then pick Deploy in the project's menu. The first press shows the branch
 and how many commits ship; the second press runs the steps. The log streams into the Deploys tab and
 `rundev logs deploy:<project>`, and a notification says how it ended. `rundev deploy <project>` does
 the same in a terminal.

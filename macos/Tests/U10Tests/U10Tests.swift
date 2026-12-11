@@ -6,7 +6,7 @@ final class U10Tests: XCTestCase {
     func test_every_yaml_key_maps_to_projects_or_deploy_control() throws {
         let lab = try AppLab(); let renders = try lab.renders()
         // Leaf keys from the public Project config and revision schema, not product internals.
-        let required: Set<String> = ["name", "domain", "services.*.path", "services.*.command",
+        let required: Set<String> = ["name", "services.*.path", "services.*.command",
             "services.*.port", "services.*.subdomain", "services.*.env", "services.*.node_version",
             "deploy.branch", "deploy.env", "deploy.steps.*.argv", "deploy.steps.*.timeout_s"]
         for look in looks {
@@ -34,8 +34,8 @@ final class U10Tests: XCTestCase {
         }
         let shot = try render(renders, "rundev", "sheet-new-project")
         let controls = try XCTUnwrap(shot["controls"] as? [[String: Any]])
-        let domainControl = try XCTUnwrap(controls.first { $0["binding"] as? String == "domain" })
-        let domainID = try XCTUnwrap(domainControl["id"] as? String)
+        let nameControl = try XCTUnwrap(controls.first { $0["binding"] as? String == "name" })
+        let nameID = try XCTUnwrap(nameControl["id"] as? String)
         let configPath = try lab.seedProject()
         try lab.daemon()
         let opened = lab.root.appendingPathComponent("A")
@@ -44,7 +44,7 @@ final class U10Tests: XCTestCase {
             ["press": "edit", "row": "project:harbor"],
             ["signal_file": opened.path],
             ["wait_for_file": edited.path],
-            ["set": domainID, "row": "project:harbor", "value": "sheet-harbor.local"],
+            ["set": nameID, "row": "project:harbor", "value": "harbor-renamed"],
             ["press": "save", "row": "project:harbor"]
         ])
         try lab.poll {
