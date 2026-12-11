@@ -50,7 +50,7 @@
   ],
   "test": [
     "swift build --package-path macos --product RunDev",
-    "cargo test --locked -- --skip other_client_service_start_appears_in_tui_under_100_ms --skip every_readme_shortcut_preserves_its_daemon_action"
+    "cargo test --locked"
   ],
   "build": [
     "cargo build --release --locked --target aarch64-apple-darwin && cp target/aarch64-apple-darwin/release/rundev rundev-macos-aarch64 && test \"$(lipo -archs rundev-macos-aarch64)\" = arm64",
