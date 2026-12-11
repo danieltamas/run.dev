@@ -645,11 +645,12 @@
     .rail figcaption strong, .wide figcaption strong { font-family: var(--font-mono); font-weight: 500; color: var(--text); font-size: var(--fs-label); display: block; margin-bottom: 2px; }
     @media (min-width: 1024px) {
       .rail {
-        grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: var(--s6); overflow: visible; margin-right: 0; padding-right: 0; align-items: start;
+        grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: var(--s5); overflow: visible; margin-right: 0; padding-right: 0; align-items: start;
       }
       .rail figure:nth-child(2) img { margin-top: var(--s9); }
       .rail figure:nth-child(3) img { margin-top: var(--s7); }
+      .rail figure:nth-child(4) img { margin-top: var(--s8); }
     }
     .wide { margin: var(--s8) 0 0; max-width: 960px; }
     .wide img { display: block; width: 100%; height: auto; border-radius: var(--r3); border: 1px solid #2a2340; }
@@ -940,7 +941,7 @@
             <figcaption><strong>terminal dashboard</strong> <code>rundev</code></figcaption>
           </figure>
           <figure class="window window-panel">
-            <img src="docs/media/app/rundev-panel-services.png" width="404" height="481" fetchpriority="high"
+            <img src="docs/media/app/rundev-panel-services.png" width="404" height="515" fetchpriority="high"
                  alt="The Run.dev menu bar panel: the same projects, 3 of 4 services up and 1 deploy today; web crashed with address already in use on port 5173, the other services run on .local domains">
             <figcaption><strong>menu bar app</strong> RunDev.app</figcaption>
           </figure>
@@ -965,7 +966,7 @@
             <li><svg aria-hidden="true"><use href="#i-menubar"/></svg><b>Menu bar</b><span>RunDev.app</span></li>
             <li><svg aria-hidden="true"><use href="#i-shell"/></svg><b>Terminal</b><span>rundev</span></li>
             <li><svg aria-hidden="true"><use href="#i-prompt"/></svg><b>CLI</b><span>rundev up harbor</span></li>
-            <li><svg aria-hidden="true"><use href="#i-agent"/></svg><b>Agents</b><span>rundev status --json</span></li>
+            <li><svg aria-hidden="true"><use href="#i-agent"/></svg><b>Agents</b><span>--json</span></li>
           </ul>
           <div class="ways-bus" aria-hidden="true"></div>
           <div class="ways-daemon">
@@ -1028,22 +1029,22 @@
 
         <div class="rail" tabindex="0" role="group" aria-label="Menu bar panel renders, scroll sideways for more">
           <figure>
-            <img src="docs/media/app/rundev-panel-domains.png" width="404" height="481" loading="lazy" decoding="async"
+            <img src="docs/media/app/rundev-panel-domains.png" width="404" height="403" loading="lazy" decoding="async"
                  alt="Domains tab: each .local domain with the service and port behind it, and a button to open it in the browser">
             <figcaption><strong>Domains</strong>Every .local address, what answers on it, one click to open.</figcaption>
           </figure>
           <figure>
-            <img src="docs/media/app/rundev-panel-logs.png" width="404" height="481" loading="lazy" decoding="async"
+            <img src="docs/media/app/rundev-panel-logs.png" width="404" height="354" loading="lazy" decoding="async"
                  alt="Logs tab: recent output of every service with its time and source, stderr lines in red">
             <figcaption><strong>Logs</strong>Every service's output in one place, with search and an errors filter.</figcaption>
           </figure>
           <figure>
-            <img src="docs/media/app/rundev-panel-deploys.png" width="404" height="333" loading="lazy" decoding="async"
+            <img src="docs/media/app/rundev-panel-deploys.png" width="404" height="313" loading="lazy" decoding="async"
                  alt="Deploys tab: project harbor with its last deploy succeeded and a Deploy button">
             <figcaption><strong>Deploys</strong>Each project with deploy steps, its last result and the button.</figcaption>
           </figure>
           <figure class="light">
-            <img src="docs/media/app/solidGlassLight-panel-services.png" width="404" height="481" loading="lazy" decoding="async"
+            <img src="docs/media/app/solidGlassLight-panel-services.png" width="404" height="515" loading="lazy" decoding="async"
                  alt="The menu bar panel in the light look, same services and the same crash">
             <figcaption><strong>Light look</strong>For a light menu bar.</figcaption>
           </figure>
