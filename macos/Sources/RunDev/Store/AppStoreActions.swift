@@ -8,7 +8,8 @@ extension AppStore {
 
     func serviceAction(_ action: String, _ service: ServiceItem) async {
         let before = pending(action, ids: [service.id])
-        let record = await run(action, id: "\(action):\(service.id)", target: ["project": service.project, "service": service.name])
+        rowNotes[service.id] = nil
+        let record = await run(action, id: "\(action):\(service.id)", target: ["project": service.project, "service": service.name], note: service.id)
         if record == nil || record?.state == "failed" { restore(before) }
     }
 
@@ -92,7 +93,9 @@ extension AppStore {
     }
 
     @discardableResult
-    private func run(_ action: String, id: String, target: [String: Any], args: [String: Any] = [:]) async -> ActionRecord? {
+    /// `note` is the service id whose row shows a failure; without it the failure goes to the banner.
+    private func run(_ action: String, id: String, target: [String: Any], args: [String: Any] = [:], note: String? = nil) async -> ActionRecord? {
+        func fail(_ text: String) { if let note { rowNotes[note] = text } else { banner = text } }
         if demo { return nil }
         var body: [String: Any] = ["type": "action", "id": id, "action": action, "target": target]
         if !args.isEmpty { body["args"] = args }
@@ -100,15 +103,15 @@ extension AppStore {
             switch try await request(body) {
             case .actionRecord(let reply):
                 if let answer = reply.action?.result?.answer { banner = answer }
-                if reply.action?.state == "failed", let reason = reply.action?.reason { banner = reason }
+                if reply.action?.state == "failed", let reason = reply.action?.reason { fail(reason) }
                 return reply.action
             case .error(let error):
-                banner = error.message ?? error.code ?? "the daemon refused \(action)"
+                fail(error.message ?? error.code ?? "the daemon refused \(action)")
             default:
                 break
             }
         } catch {
-            banner = "\(error)"
+            fail("\(error)")
         }
         return nil
     }
@@ -146,10 +149,12 @@ extension AppStore {
         guard let service = service(id) else { return }
         if service.deploy?.state == "running" { return }
         let target = ["project": service.project, "service": service.name]
+        rowNotes[id] = nil
         if let token = deployTokens[id], token.expires > Date() {
             deployTokens[id] = nil
             deployTitles[id] = nil
             markDeployRunning(id)
+            deployWatch.insert(id)
             if let record = await runDeployConfirm(id, target: target, token: token.token), record.state == "failed" {
                 markDeployFailed(id, record.reason)
             }
@@ -160,7 +165,7 @@ extension AppStore {
             switch try await request(["type": "action", "id": "deploy_prepare:\(id)", "action": "deploy_prepare", "target": target]) {
             // A daemon that does not echo the service (0.4.5 and older) ignores it and would ship another repo.
             case .deployPrepared(let prepared) where prepared.service != service.name:
-                banner = "The running daemon is older than this app. Restart it from the footer, then deploy again."
+                rowNotes[id] = "The running daemon is older than this app. Restart it from the footer, then deploy again."
             case .deployPrepared(let prepared):
                 let expires = Date(timeIntervalSince1970: Double(prepared.expires_ms ?? 0) / 1000)
                 deployTokens[id] = (prepared.token ?? "", expires)
@@ -168,12 +173,12 @@ extension AppStore {
                 deployTitles[id] = "Press again to deploy \(prepared.branch ?? "main") (\(commits) commit\(commits == 1 ? "" : "s"))"
             case .error(let error):
                 let reasons = (error.reasons ?? []).compactMap(\.message)
-                banner = reasons.isEmpty ? (error.message ?? "deploy refused") : reasons.joined(separator: "; ")
+                rowNotes[id] = reasons.isEmpty ? (error.message ?? "deploy refused") : reasons.joined(separator: "\n")
             default:
                 break
             }
         } catch {
-            banner = "\(error)"
+            rowNotes[id] = "\(error)"
         }
     }
 
@@ -201,7 +206,6 @@ extension AppStore {
     private func markDeployFailed(_ id: String, _ reason: String?) {
         guard let at = serviceIndex(id) else { return }
         projects[at.project].services[at.service].deploy = DeployItem(state: "failed", reason: reason)
-        banner = reason
     }
 
     /// Reads helper, mkcert and certificate state for the Proxy pane (QA F-07). It never runs sudo.
@@ -328,9 +332,15 @@ extension AppStore {
 
     // MARK: Shell and links
 
+    /// The Run.dev shell window: the service's env in a terminal, with its telemetry, repo and actions beside it.
+    func openShell(_ service: ServiceItem) {
+        if demo { return }
+        ShellWindows.show(store: self, service: service)
+    }
+
     /// Terminal runs `rundev shell <service>` from a `.command` file: Launch Services opens it, so no Apple
     /// Events permission is asked.
-    func openShell(_ service: ServiceItem) {
+    func openShellInTerminal(_ service: ServiceItem) {
         let script = FileManager.default.temporaryDirectory.appendingPathComponent("rundev-shell-\(service.project)-\(service.name).command")
         func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         do {

@@ -34,7 +34,11 @@ struct RunDevApp: App {
                 .onAppear { store.panelVisible(true) }
                 .onDisappear { store.panelVisible(false) }
         } label: {
-            MenuBarGlyph(alert: store.needsAttention, deploying: store.isDeploying)
+            // How many URLs are live, beside the glyph, as RMJ shows its running jobs.
+            HStack(spacing: 3) {
+                MenuBarGlyph(alert: store.needsAttention, deploying: store.isDeploying)
+                if store.upCount > 0 { Text("\(store.upCount)").font(.house.badge) }
+            }
         }
         .menuBarExtraStyle(.window)
 

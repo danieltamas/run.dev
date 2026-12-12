@@ -64,6 +64,12 @@ final class AppStore {
     var diagnosis: Diagnosis?
     /// Set by a service's Show logs: the Logs tab shows only that source until cleared.
     var logFocus: String?
+    /// The in-panel menu that is open, if any; one at a time.
+    var openMenu: OpenMenu?
+    /// What went wrong with a URL's last press (a refused deploy, a failed start), shown under its row, not at the top.
+    var rowNotes: [String: String] = [:]
+    /// URLs deployed from this app since it started: their row shows the run's progress and how it ended.
+    var deployWatch: Set<String> = []
     /// Settings kept outside the store (UserDefaults, config.yaml, login items) read this, so a write redraws them.
     var settingsRevision = 0
     let inFlight = InFlightActions()
@@ -78,6 +84,10 @@ final class AppStore {
     /// closed panel must cost close to nothing (perf.sh app, panel closed).
     /// Observed: the panel passes it to the kit as `panelVisible`, so pulsing dots stop while it is closed.
     private(set) var panelOpen = false
+    /// Open shell windows; each shows its service's CPU and memory, so the resources stream runs for them too.
+    private(set) var shellWindows = 0
+    /// The daemon streams resources and logs while someone looks: the panel or a shell window.
+    var streaming: Bool { panelOpen || shellWindows > 0 }
     @ObservationIgnored private var reconcile: Task<Void, Never>?
     @ObservationIgnored private var lastSeq = 0
     @ObservationIgnored private var followedLogs: Set<String> = []
@@ -131,7 +141,7 @@ final class AppStore {
                 guard link.isOpen else { continue }
                 connection = link
                 connectionProblem = nil
-                if panelOpen {
+                if streaming {
                     reconcile?.cancel()
                     reconcile = Task { await reconcileStreams() }
                 }
@@ -157,7 +167,7 @@ final class AppStore {
     /// Streams the log of every service and deploy and loads its recent lines, so the Logs tab and the deploy
     /// log are live (review C17). Only while the panel is open: a closed panel takes no log traffic (perf audit #1).
     func followLogs() async {
-        guard let connection, panelOpen else { return }
+        guard let connection, streaming else { return }
         let sources = Set(projects.flatMap { project in
             project.services.flatMap { ["service:\(project.name)/\($0.name)", "deploy:\(project.name)/\($0.name)"] }
         })
@@ -166,14 +176,17 @@ final class AppStore {
         // Log events go only to subscribers of `logs:<source>` (PROTOCOL "Logs"). Recorded only once the daemon
         // took the subscription, and every wait is followed by a check that the panel is still open on this link.
         guard case .ok? = try? await connection.request(["type": "subscribe", "topics": added.sorted().map { "logs:\($0)" }]),
-              panelOpen, self.connection === connection, !Task.isCancelled else { return }
+              streaming, self.connection === connection, !Task.isCancelled else { return }
         followedLogs.formUnion(added)
         for source in added.sorted() {
             guard case .logs(let reply)? = try? await connection.request(["type": "get_logs", "source": source, "tail": 100]) else { continue }
-            guard panelOpen, self.connection === connection, !Task.isCancelled else { return }
+            guard streaming, self.connection === connection, !Task.isCancelled else { return }
             appendLogs(source: source, lines: reply.lines ?? [])
         }
     }
+
+    static let logsPerSource = 200
+    static let logsTotal = 3000
 
     private func appendLogs(source: String, lines: [LogLine]) {
         for line in lines {
@@ -181,7 +194,14 @@ final class AppStore {
             logs.append(LogItem(id: nextLogID, source: source, tsMs: line.ts_ms ?? 0,
                                 stream: line.stream ?? "stdout", text: line.text ?? ""))
         }
-        if logs.count > 500 { logs.removeFirst(logs.count - 500) }
+        // A cap per source, so a chatty service never pushes a quiet one out of the Logs domain filter.
+        var kept: [String: Int] = [:]
+        if logs.count(where: { $0.source == source }) > Self.logsPerSource || logs.count > Self.logsTotal {
+            logs = logs.reversed().filter { line in
+                kept[line.source, default: 0] += 1
+                return kept[line.source]! <= Self.logsPerSource
+            }.prefix(Self.logsTotal).reversed()
+        }
         linkCache.prune(keepingFrom: logs.first?.id ?? 0)
         logRevision += 1
     }
@@ -372,11 +392,23 @@ enum DaemonLauncher {
 }
 
 extension AppStore {
+    /// A shell window opened or closed.
+    func shellWindow(open: Bool) {
+        let before = streaming
+        shellWindows = max(0, shellWindows + (open ? 1 : -1))
+        guard streaming != before else { return }
+        reconcile?.cancel()
+        reconcile = Task { await reconcileStreams() }
+    }
+
     /// The panel appeared or closed. One reconcile at a time: a newer open or close cancels the one in flight, so a
     /// quick close never leaves a stream that a slower open started (perf audit 2, #5).
     func panelVisible(_ visible: Bool) {
         guard visible != panelOpen else { return }
+        let before = streaming
         panelOpen = visible
+        if !visible { openMenu = nil }
+        guard streaming != before else { return }
         reconcile?.cancel()
         reconcile = Task { await reconcileStreams() }
     }
@@ -384,9 +416,9 @@ extension AppStore {
     /// Open: the resource stream, and every log source with its recent tail. Closed: one unsubscribe for both.
     fileprivate func reconcileStreams() async {
         guard let connection else { return }
-        if panelOpen {
+        if streaming {
             _ = try? await connection.request(["type": "subscribe", "topics": ["resources"]])
-            guard panelOpen, !Task.isCancelled else { return }
+            guard streaming, !Task.isCancelled else { return }
             logs = []
             logRevision += 1
             await followLogs()

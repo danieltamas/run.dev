@@ -8,10 +8,12 @@ let package = Package(
     name: "RunDev",
     platforms: [.macOS(.v14)],
     // The house UI kit, copied from mac-kit (the source of truth) by scripts/sync-kit.sh. Never edit the copy.
-    dependencies: [.package(path: "Vendor/mac-kit")],
+    dependencies: [.package(path: "Vendor/mac-kit"), .package(path: "Vendor/SwiftTerm")],
     targets: [
         .target(name: "RunDevCore", path: "Sources/RunDevCore"),
-        .executableTarget(name: "RunDev", dependencies: ["RunDevCore", .product(name: "MacKit", package: "mac-kit")],
+        // SwiftTerm: the terminal in the shell window, vendored (Vendor/SwiftTerm/Package.swift says from where).
+        .executableTarget(name: "RunDev", dependencies: ["RunDevCore", .product(name: "MacKit", package: "mac-kit"),
+                                                         .product(name: "SwiftTerm", package: "SwiftTerm")],
                           path: "Sources/RunDev"),
         .testTarget(name: "U8Tests", path: "Tests/U8Tests"),
         .testTarget(name: "U9Tests", path: "Tests/U9Tests"),

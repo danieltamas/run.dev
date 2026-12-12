@@ -22,7 +22,7 @@ struct PanelView: View {
             } else {
                 PanelBento(store: store)
                 TabIsland(tabs: PanelTab.allCases.map { tab in TabItem(id: tab.rawValue, title: tab.title, symbol: tab.symbol, badge: badge(tab)) },
-                          selection: Binding(get: { store.tab.rawValue }, set: { store.tab = PanelTab(rawValue: $0) ?? .services }))
+                          selection: Binding(get: { store.tab.rawValue }, set: { store.openMenu = nil; store.tab = PanelTab(rawValue: $0) ?? .services }))
                 PanelFilters(store: store)
                 FittingScroll(limit: Size.panelListLimit) { PanelList(store: store) }
             }
@@ -30,6 +30,8 @@ struct PanelView: View {
         }
         .padding(Space.panelInset)
         .frame(width: Size.panelWidth)
+        .overlayPreferenceValue(MenuAnchorKey.self) { PanelMenuLayer(store: store, anchors: $0) }
+        .animation(.easeOut(duration: 0.15), value: store.openMenu?.id)
         .background(Backdrop())
         .environment(\.inFlight, store.inFlight)
         .environment(\.panelVisible, store.panelOpen || store.demo)
@@ -91,6 +93,7 @@ struct PanelFilters: View {
     var body: some View {
         HStack(spacing: Space.s) {
             SearchField(text: $store.search, prompt: "Search \(store.tab.rawValue)")
+            if store.tab == .logs { LogDomainPicker(store: store) }
             ForEach(store.filters, id: \.self) { filter in
                 FilterChip(title: filter.capitalized, selected: store.filter == filter) { store.filter = filter }
             }
@@ -130,11 +133,11 @@ struct PanelList: View {
         case .logs:
             if store.visibleLogGroups.isEmpty {
                 VStack(alignment: .leading, spacing: Space.s) {
-                    LogFocusChip(store: store)
+
                     PanelEmpty(symbol: "text.alignleft", title: "No log lines yet", detail: "Service output shows here as it arrives.")
                 }
             } else {
-                RowStack(items: store.visibleLogGroups) { LogGroupRow(group: $0, links: store.linkCache) } header: { LogFocusChip(store: store) }
+                RowStack(items: store.visibleLogGroups) { LogGroupRow(group: $0, links: store.linkCache) } header: { EmptyView() }
             }
         }
     }
@@ -150,4 +153,27 @@ struct PanelEmpty: View {
             .probeText("empty", title)
             .frame(maxWidth: .infinity)
     }
+}
+
+/// The Logs tab's domain picker: every URL's lines, or one URL's, as Tab on a service does in the terminal dashboard.
+struct LogDomainPicker: View {
+    let store: AppStore
+
+    var body: some View {
+        let focused = store.services.first { "service:\($0.id)" == store.logFocus }
+        MenuPill(store: store, id: "log-domain", title: focused.map(Self.title) ?? "All domains", symbol: "globe",
+                 active: focused != nil) {
+            var list = [MenuEntry(title: "All domains", symbol: "square.stack.3d.up", tint: Theme.accent) { store.logFocus = nil }]
+            list.append(.divider("domains"))
+            for service in store.services {
+                list.append(MenuEntry(title: Self.title(service), symbol: "circle.fill", tint: Format.color(service.status)) {
+                    store.logFocus = "service:\(service.id)"
+                })
+            }
+            return list
+        }
+        .probe("log-domain")
+    }
+
+    static func title(_ service: ServiceItem) -> String { service.domain.isEmpty ? service.name : service.domain }
 }

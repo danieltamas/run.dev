@@ -1,0 +1,149 @@
+import Foundation
+import Observation
+
+/// What the shell window shows about the URL's repo, read with `git` every few seconds while the window is open.
+struct GitState: Equatable {
+    var branch = ""
+    var head = ""
+    var subject = ""
+    var when = ""
+    /// `git status --porcelain` lines: every file `git add -A` would take.
+    var changes: [String] = []
+    var ahead = 0
+    var behind = 0
+    var upstream = false
+    var problem: String?
+
+    var onMain: Bool { branch == "main" || branch == "master" }
+}
+
+/// One shell window's state: the repo it reads and the two writes it offers, Commit all and Push.
+/// Both run `/usr/bin/git` in this process on the owner's press, never as a daemon action (SECURITY.md row 11).
+@MainActor
+@Observable
+final class ShellModel {
+    let serviceID: String
+    let path: String
+    var git = GitState()
+    var message = ""
+    /// The first Commit press lists the files; the second commits them.
+    var commitArmed = false
+    var working = false
+    var note: (text: String, ok: Bool)?
+    /// Bumped to start a new shell in the same window.
+    var shellRun = 0
+    var shellExited = false
+    @ObservationIgnored var terminate: (() -> Void)?
+    @ObservationIgnored private var poll: Task<Void, Never>?
+
+    init(serviceID: String, path: String) {
+        self.serviceID = serviceID
+        self.path = path
+    }
+
+    func start() {
+        poll?.cancel()
+        poll = Task { [path] in
+            while !Task.isCancelled {
+                let state = await Task.detached { Self.read(path) }.value
+                if self.git != state { self.git = state }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    func stop() {
+        poll?.cancel()
+        terminate?()
+    }
+
+    func restartShell() {
+        terminate?()
+        shellExited = false
+        shellRun += 1
+    }
+
+    var commitBlocker: String? {
+        if git.problem != nil { return "Not a git repository" }
+        if !git.onMain { return "On \(git.branch.isEmpty ? "a detached HEAD" : git.branch), not main" }
+        if git.changes.isEmpty { return "Nothing to commit" }
+        return nil
+    }
+
+    func commitPress() {
+        guard commitBlocker == nil, !working else { return }
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { note = ("Write a commit message first.", false); return }
+        if !commitArmed { commitArmed = true; note = nil; return }
+        commitArmed = false
+        working = true
+        Task { [path] in
+            let result = await Task.detached { () -> (String, Bool) in
+                if let error = Self.git(path, ["add", "-A"]).error { return (error, false) }
+                let commit = Self.git(path, ["commit", "-m", text])
+                if let error = commit.error { return (error, false) }
+                return ("Committed: \(Self.git(path, ["log", "-1", "--format=%h %s"]).output)", true)
+            }.value
+            working = false
+            note = result
+            if result.1 { message = "" }
+            git = await Task.detached { Self.read(path) }.value
+        }
+    }
+
+    func cancelCommit() { commitArmed = false }
+
+    func push() {
+        guard !working else { return }
+        working = true
+        Task { [path] in
+            let run = await Task.detached { Self.git(path, ["push", "origin", "HEAD"]) }.value
+            working = false
+            note = run.error.map { ($0, false) } ?? ("Pushed \(git.branch) to origin.", true)
+            git = await Task.detached { Self.read(path) }.value
+        }
+    }
+
+    // MARK: git
+
+    nonisolated static func read(_ path: String) -> GitState {
+        var state = GitState()
+        let branch = git(path, ["rev-parse", "--abbrev-ref", "HEAD"])
+        if let error = branch.error { state.problem = error; return state }
+        state.branch = branch.output == "HEAD" ? "" : branch.output
+        let head = git(path, ["log", "-1", "--format=%h%x1f%s%x1f%cr"]).output.components(separatedBy: "\u{1f}")
+        if head.count == 3 { (state.head, state.subject, state.when) = (head[0], head[1], head[2]) }
+        state.changes = git(path, ["status", "--porcelain", "--untracked-files=all"]).output
+            .split(separator: "\n").map(String.init)
+        let counts = git(path, ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
+        if counts.error == nil {
+            let parts = counts.output.split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
+            if parts.count == 2 { (state.ahead, state.behind, state.upstream) = (parts[0], parts[1], true) }
+        }
+        return state
+    }
+
+    /// Runs git in the repo with no inherited `GIT_*` variable, so the environment cannot point it at another repo.
+    nonisolated static func git(_ path: String, _ args: [String]) -> (output: String, error: String?) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["-C", path] + args
+        process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
+            .merging(["GIT_TERMINAL_PROMPT": "0"]) { $1 }
+        let out = Pipe()
+        let err = Pipe()
+        process.standardOutput = out
+        process.standardError = err
+        process.standardInput = FileHandle.nullDevice
+        do { try process.run() } catch { return ("", error.localizedDescription) }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        let errors = err.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard process.terminationStatus == 0 else {
+            let text = String(decoding: errors, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            return (output, text.isEmpty ? "git \(args.first ?? "") failed" : text)
+        }
+        return (output, nil)
+    }
+}

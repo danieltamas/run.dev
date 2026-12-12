@@ -56,9 +56,10 @@ struct PanelFooter: View {
     let store: AppStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.s) {
+        // The controls sit as far below the divider as the panel edge is below them.
+        VStack(alignment: .leading, spacing: Space.panelInset) {
             RowDivider()
-            HStack(spacing: Space.s) {
+            HStack(alignment: .center, spacing: Space.s) {
                 if !store.starred {
                     StarOffer(starring: store.starring, help: "Star \(AboutModel.repo) on GitHub with your gh account") { store.star() }
                 }

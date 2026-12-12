@@ -27,3 +27,10 @@ extension AppStore {
         { [weak self] in await self?.about.check(force: true) }
     }
 }
+
+extension AppStore {
+    /// Starts a press from a menu entry, whose action is synchronous.
+    func launch(_ work: @escaping () async -> Void) {
+        Task { await work() }
+    }
+}

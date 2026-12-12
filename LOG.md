@@ -1,5 +1,23 @@
 # run.dev release log
 
+## 0.4.7 (2026-12-12)
+
+The menu bar app shows what each press did, where you pressed it.
+
+- A deploy shows its progress, the step it is on and how it ended right under
+  its URL. A refused deploy (uncommitted files, wrong branch) says why there,
+  not at the top of the panel.
+- The actions menu opens inside the panel, with a coloured icon per action.
+- The Logs tab filters by domain. Each URL keeps its own recent lines, so a
+  busy service no longer pushes a quiet one out.
+- A running URL shows CPU, memory and port on one line, each with an icon.
+- The footer controls sit centred between the divider and the panel edge.
+- The menu bar shows how many URLs are live.
+- Open shell opens a Run.dev window: the URL's CPU, memory, port and last
+  deploy, its repo (branch, HEAD, uncommitted files, ahead of origin), its
+  latest errors, and Commit all to main, Push and Deploy beside the shell.
+  Commit lists every file it takes and asks for a second press.
+
 ## 0.4.6 (2026-12-11)
 
 Deploys belong to URLs, not projects. Each URL is its own repo; a project only

@@ -125,6 +125,46 @@ enum RenderCommand {
                 })
             }
         }
+        // States a press opens: a row's menu, a deploy running, a refused deploy, the Logs tab on one domain.
+        let states: [(String, PanelTab, (AppStore) -> Void)] = [
+            ("panel-services-menu", .services, { store in
+                guard let service = store.service("harbor/api") else { return }
+                store.openMenu = OpenMenu(id: service.row, entries: [
+                    MenuEntry(title: "Stop", symbol: "stop.fill", tint: Theme.crit),
+                    MenuEntry(title: "Restart", symbol: "arrow.clockwise", tint: Theme.warn), .divider("run"),
+                    MenuEntry(title: "Open \(service.domain)", symbol: "safari", tint: Theme.accent),
+                    MenuEntry(title: "Show logs", symbol: "text.alignleft"),
+                    MenuEntry(title: "Open shell", symbol: "terminal", tint: Theme.ok),
+                    MenuEntry(title: "Diagnose", symbol: "stethoscope", tint: Theme.warn), .divider("deploy"),
+                    MenuEntry(title: "Deploy", symbol: "arrow.up.circle.fill", tint: Theme.accent),
+                    MenuEntry(title: "Edit deploy steps", symbol: "slider.horizontal.3"),
+                ])
+            }),
+            ("panel-services-deploying", .services, { store in
+                store.projects[0].services[0].deploy = DeployItem(state: "running", startedMs: Int(DemoStore.now.timeIntervalSince1970 * 1000) - 42_000)
+                store.logs.append(LogItem(id: 9, source: "deploy:harbor/api", tsMs: 0, stream: "stdout", text: "step 2/3: ./deploy.sh production"))
+            }),
+            ("panel-services-refused", .services, { store in
+                store.rowNotes["lumen/api"] = "4 files have uncommitted changes"
+            }),
+            ("panel-logs-filtered", .logs, { store in store.logFocus = "service:harbor/api" }),
+        ]
+        for (name, tab, apply) in states {
+            all.append(Screen(name: name, width: Size.panelWidth, height: nil) {
+                let store = DemoStore.make(.normal)
+                store.tab = tab
+                apply(store)
+                return AnyView(PanelView(store: store))
+            })
+        }
+        all.append(Screen(name: "shell-window", width: ShellView.windowSize.width, height: ShellView.windowSize.height) {
+            let store = DemoStore.make(.normal)
+            let model = ShellModel(serviceID: "harbor/api", path: "/Users/you/code/harbor/api")
+            model.git = GitState(branch: "main", head: "4f2c9a1", subject: "fix: retry the health probe once", when: "2 hours ago",
+                                 changes: [" M src/server.ts", "?? src/routes/health.ts"], ahead: 1, behind: 0, upstream: true)
+            model.message = "feat: health route"
+            return AnyView(ShellView(store: store, model: model))
+        })
         let settings = Size.settingsMin
         for pane in SettingsPane.allCases {
             all.append(Screen(name: "settings-\(pane.rawValue)", width: settings.width, height: settings.height) {

@@ -53,6 +53,7 @@ Each row says where the check is enforced. A check enforced only in a client doe
 | 8 | Tool resolution | A planted binary on a writable `PATH` entry | One search path (inherited `PATH`, `~/.cargo/bin`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `/bin`); nothing from the project directory or the current directory | Daemon |
 | 9 | Proxy | A stopped service's domain shadows a real host | The route table comes from running services only; hosts entries cover IPv4 and IPv6 | Daemon |
 | 10 | State files | A torn write or a lost hand edit | The daemon is the only writer: re-read, stage, rename. An edit against an old revision returns `stale` and writes nothing | Daemon |
+| 11 | Shell window | A commit, a push or a shell starts without the owner's press, or a commit takes a secret | The app's shell window runs `rundev shell <url>` in its own terminal (env and Cloak resolved by `rundev shell`, as row 4). Commit and Push run `/usr/bin/git` in the app process, never as a socket action, so no socket client gets a commit primitive. Commit only on `main` or `master`, only with a message, and only after the window has listed every file `git add -A` would take; a second press confirms. Env values are never shown, only names | App |
 
 ### Residual risks, accepted
 

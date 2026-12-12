@@ -40,7 +40,9 @@ Close both and your services keep running; the daemon starts again at login with
 </table>
 
 - What needs you first: a crashed service shows its last error line.
-- One menu per service: start or stop, restart, open its domain, a shell with its env, diagnose. Deploy is in the project's menu.
+- One menu per URL, inside the panel: start or stop, restart, open its domain, logs, a shell with its env, diagnose, deploy. A deploy shows its progress and outcome under its URL.
+- The shell opens in a Run.dev window: the URL's CPU, memory, port and last deploy, its repo (branch, HEAD, uncommitted files, ahead of origin), and Commit all to main, Push and Deploy beside the terminal.
+- The Logs tab filters by domain, and the menu bar shows how many URLs are live.
 - Four tabs: Services, Domains, Deploys, Logs, each with search and filters.
 - Settings edit the same project files the terminal dashboard uses; an edit made in the terminal
   meanwhile is reloaded, never overwritten.

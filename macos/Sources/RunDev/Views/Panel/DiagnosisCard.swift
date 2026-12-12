@@ -40,18 +40,3 @@ struct DiagnosisCard: View {
     }
 }
 
-/// In the Logs tab after a service's Show logs: whose lines these are, and the x back to every service.
-struct LogFocusChip: View {
-    let store: AppStore
-
-    var body: some View {
-        if let focus = store.logFocus {
-            HStack(spacing: Space.s) {
-                Chip(text: "Logs of \(focus.replacingOccurrences(of: "service:", with: ""))", symbol: "text.alignleft", color: Theme.accent)
-                Button("Show all") { store.logFocus = nil }
-                    .buttonStyle(.plain).font(.house.meta).foregroundStyle(Theme.textTertiary)
-                Spacer()
-            }
-        }
-    }
-}

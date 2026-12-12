@@ -1,8 +1,8 @@
 import MacKit
 import SwiftUI
 
-/// A service (one URL, one repo): status, name and domain, its stats while it runs, and one menu with every action,
-/// its deploy included.
+/// A service (one URL, one repo): status, name and domain, its stats while it runs, its menu, and under it what
+/// its last press did: a deploy's progress and outcome, or why a start or a deploy was refused.
 struct ServiceRow: View {
     let store: AppStore
     let service: ServiceItem
@@ -15,15 +15,11 @@ struct ServiceRow: View {
                 VStack(alignment: .leading, spacing: Space.xxs) {
                     HStack(spacing: Space.xs) {
                         Text(service.name).font(.house.rowTitle).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                            .truncationMode(.middle)
                             .probeText("service-name", service.name, row: service.row)
                         // Shown from the press until the daemon reports the new state, so a start never looks ignored.
                         if ["starting", "stopping", "restarting"].contains(service.status) {
                             Text("\(service.status)...").font(.house.meta).foregroundStyle(Theme.warn).lineLimit(1).fixedSize()
-                        }
-                        if service.deploy?.state == "running" {
-                            Label("deploying...", systemImage: "arrow.up.circle").font(.house.meta)
-                                .foregroundStyle(Theme.accent).lineLimit(1).fixedSize()
-                                .probeText("service-deploying", service.name, row: service.row)
                         }
                     }
                     // A service is often named after its domain; then the name alone says it, once.
@@ -33,49 +29,55 @@ struct ServiceRow: View {
                             .probeText("service-domain", service.domain, row: service.row)
                     }
                 }
+                .layoutPriority(1)
                 Spacer(minLength: Space.xs)
                 if service.isUp {
                     ServiceStats(store: store, service: service)
                 }
-                ActionsMenu(help: "Actions for \(service.name)") {
-                    if service.isUp {
-                        Button("Stop", systemImage: "stop.fill") { Task { await store.serviceAction("stop", service) } }
-                    } else {
-                        Button("Start", systemImage: "play.fill") { Task { await store.serviceAction("start", service) } }
-                    }
-                    Button("Restart", systemImage: "arrow.clockwise") { Task { await store.serviceAction("restart", service) } }
-                    Divider()
-                    if service.isUp, !service.domain.isEmpty {
-                        Button("Open \(service.domain)", systemImage: "safari") { store.openDomain(service.domain) }
-                    }
-                    Button("Show logs", systemImage: "text.alignleft") { store.showLogs(service) }
-                    Button("Open a shell with its env", systemImage: "terminal") { store.openShell(service) }
-                    Button("Diagnose", systemImage: "stethoscope") { Task { await store.diagnose(service) } }
-                    Divider()
-                    if service.deployable {
-                        Button(service.deploy?.state == "running" ? "Deploying..." : "Deploy", systemImage: "arrow.up.circle") {
-                            Task { await store.deployPress(service.id) }
-                        }
-                        .disabled(service.deploy?.state == "running")
-                    }
-                    Button(service.deployable ? "Edit deploy steps" : "Add deploy steps", systemImage: "slider.horizontal.3") {
-                        store.editDeployInSettings(service)
-                        AppLifecycle.activate()
-                        openSettings()
-                    }
-                }
-                .probe("actions", row: service.row)
+                ActionsMenu(store: store, id: service.row, help: "Actions for \(service.name)") { entries }
+                    .probe("actions", row: service.row)
             }
             if let reason = service.reason, !reason.isEmpty, service.status == "crashed" {
                 Text(reason).font(.house.meta).foregroundStyle(Theme.crit).lineLimit(Size.clampLines)
                     .probeText("service-reason", reason, row: service.row)
             }
-            DeployConfirm(store: store, service: service)
+            DeployStatus(store: store, service: service)
         }
+    }
+
+    /// Every action of the URL, each with its own icon colour: green starts, red stops, accent ships.
+    private var entries: [MenuEntry] {
+        var list: [MenuEntry] = []
+        if service.isUp {
+            list.append(MenuEntry(title: "Stop", symbol: "stop.fill", tint: Theme.crit) { store.launch(store.press("stop", service)) })
+        } else {
+            list.append(MenuEntry(title: "Start", symbol: "play.fill", tint: Theme.ok) { store.launch(store.press("start", service)) })
+        }
+        list.append(MenuEntry(title: "Restart", symbol: "arrow.clockwise", tint: Theme.warn) { store.launch(store.press("restart", service)) })
+        list.append(.divider("run"))
+        if service.isUp, !service.domain.isEmpty {
+            list.append(MenuEntry(title: "Open \(service.domain)", symbol: "safari", tint: Theme.accent) { store.openDomain(service.domain) })
+        }
+        list.append(MenuEntry(title: "Show logs", symbol: "text.alignleft", tint: Theme.textSecondary) { store.showLogs(service) })
+        list.append(MenuEntry(title: "Open shell", symbol: "terminal", tint: Theme.ok) { store.openShell(service) })
+        list.append(MenuEntry(title: "Diagnose", symbol: "stethoscope", tint: Theme.warn) { store.launch(store.pressDiagnose(service)) })
+        list.append(.divider("deploy"))
+        if service.deployable {
+            let running = service.deploy?.state == "running"
+            list.append(MenuEntry(title: running ? "Deploying..." : "Deploy", symbol: "arrow.up.circle.fill", tint: Theme.accent,
+                                  disabled: running) { store.launch(store.pressDeploy(service.id)) })
+        }
+        list.append(MenuEntry(title: service.deployable ? "Edit deploy steps" : "Add deploy steps", symbol: "slider.horizontal.3",
+                              tint: Theme.textSecondary) {
+            store.editDeployInSettings(service)
+            AppLifecycle.activate()
+            openSettings()
+        })
+        return list
     }
 }
 
-/// CPU, memory and port of a running service, in the room the four action buttons used to take.
+/// CPU, memory and port of a running service, each behind a small icon on one line.
 /// Its own view reading `store.metrics`, so a figure change redraws only these three numbers.
 struct ServiceStats: View {
     let store: AppStore
@@ -85,42 +87,18 @@ struct ServiceStats: View {
         // The demo state carries its figures on the service; a live one gets them from the resources stream.
         let metric = store.metrics[service.id] ?? Metric(cpuPermille: service.cpuPermille, rssBytes: service.rssBytes)
         HStack(spacing: Space.m) {
-            stat("cpu", Format.cpu(metric.cpuPermille))
-            stat("mem", Format.ram(metric.rssBytes))
-            if service.port > 0 { stat("port", ":\(service.port)") }
+            stat("cpu", Format.cpu(metric.cpuPermille), tint: Theme.accent, help: "CPU")
+            stat("memorychip", Format.ram(metric.rssBytes), tint: Theme.ok, help: "Memory")
+            if service.port > 0 { stat("point.3.connected.trianglepath.dotted", ":\(service.port)", tint: Theme.warn, help: "Port") }
         }
         .fixedSize()
     }
 
-    private func stat(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .trailing, spacing: 0) {
+    private func stat(_ symbol: String, _ value: String, tint: Color, help: String) -> some View {
+        HStack(spacing: Space.xxs + 1) {
+            Image(systemName: symbol).font(.house.eyebrow).foregroundStyle(tint)
             Text(value).font(.house.badge).monospacedDigit().foregroundStyle(Theme.textSecondary)
-            Text(label).font(.house.meta).foregroundStyle(Theme.textTertiary)
         }
-    }
-}
-
-/// The one actions button on a row: a 28 pt disc like `IconButton`, opening a menu.
-struct ActionsMenu<Content: View>: View {
-    let help: String
-    @ViewBuilder let content: Content
-    @State private var hovering = false
-
-    var body: some View {
-        Menu { content } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: Size.iconButton * 0.46, weight: .semibold))
-                .foregroundStyle(hovering ? Theme.textPrimary : Theme.textSecondary)
-                .frame(width: Size.iconButton, height: Size.iconButton)
-                .background(Theme.wash.opacity(hovering ? 0.10 : 0.05), in: Circle())
-                .overlay(Circle().strokeBorder(Theme.hairline, lineWidth: 0.5))
-                .contentShape(Circle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .onHover { hovering = $0 }
         .help(help)
     }
 }
@@ -144,13 +122,19 @@ struct ProjectHeading: View {
                     .foregroundStyle(Theme.accent).lineLimit(1).fixedSize()
             }
             Spacer(minLength: Space.xs)
-            ActionsMenu(help: "Actions for \(project.name)") {
+            ActionsMenu(store: store, id: project.row, help: "Actions for \(project.name)") {
+                var list: [MenuEntry] = []
                 if up < project.services.count {
-                    Button("Start all", systemImage: "play.fill") { Task { await store.projectAction("start_project", project.name) } }
+                    list.append(MenuEntry(title: "Start all", symbol: "play.fill", tint: Theme.ok) {
+                        store.launch(store.pressProject("start_project", project.name))
+                    })
                 }
                 if up > 0 {
-                    Button("Stop all", systemImage: "stop.fill") { Task { await store.projectAction("stop_project", project.name) } }
+                    list.append(MenuEntry(title: "Stop all", symbol: "stop.fill", tint: Theme.crit) {
+                        store.launch(store.pressProject("stop_project", project.name))
+                    })
                 }
+                return list
             }
             .probe("project-actions", row: project.row)
         }
@@ -158,13 +142,32 @@ struct ProjectHeading: View {
     }
 }
 
-/// After the first Deploy of a URL, what ships and the button that starts it; a second press confirms.
-struct DeployConfirm: View {
+/// Under a URL: the confirm step of a deploy, its progress while it runs, how it ended, or why a press was refused.
+struct DeployStatus: View {
     let store: AppStore
     let service: ServiceItem
+    @Environment(\.demoNow) private var demoNow
 
     var body: some View {
-        if store.deployTitle(service) != "Deploy", service.deploy?.state != "running" {
+        let deploy = service.deploy
+        if deploy?.state == "running" {
+            card(tint: Theme.accent) {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    HStack(spacing: Space.s) {
+                        Image(systemName: "arrow.up.circle.fill").foregroundStyle(Theme.accent)
+                        Text("Deploying").font(.house.metaStrong).foregroundStyle(Theme.textPrimary)
+                        Spacer(minLength: Space.xs)
+                        Text(Self.elapsed(from: deploy?.startedMs, now: demoNow ?? context.date)).font(.house.badge).monospacedDigit()
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                }
+                ProgressView().progressViewStyle(.linear).tint(Theme.accent).controlSize(.small)
+                if let line = store.deployLog(service.id).last {
+                    Text(line.text).font(.house.mono).foregroundStyle(Theme.textSecondary).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            .probeText("deploy-progress", service.id, row: service.row)
+        } else if store.deployTitle(service) != "Deploy" {
             HStack(spacing: Space.s) {
                 AsyncPillButton(title: store.deployTitle(service), runningTitle: "Deploying...", symbol: "arrow.up",
                                 disabled: false, id: "deploy:\(service.id)", action: store.pressDeploy(service.id))
@@ -172,7 +175,49 @@ struct DeployConfirm: View {
                 Button("Cancel") { store.cancelDeploy(service.id) }
                     .buttonStyle(.plain).font(.house.meta).foregroundStyle(Theme.textTertiary)
             }
+        } else if let note = store.rowNotes[service.id] {
+            card(tint: Theme.crit) {
+                header(symbol: "exclamationmark.triangle.fill", title: "Not done", tint: Theme.crit) { store.rowNotes[service.id] = nil }
+                Text(note).font(.house.meta).foregroundStyle(Theme.textSecondary).lineLimit(6).textSelection(.enabled)
+                    .probeText("row-note", note, row: service.row)
+            }
+        } else if store.deployWatch.contains(service.id), let deploy, deploy.state != "running" {
+            let ok = deploy.state != "failed"
+            card(tint: ok ? Theme.ok : Theme.crit) {
+                header(symbol: ok ? "checkmark.circle.fill" : "xmark.octagon.fill",
+                       title: ok ? "Deployed \(Format.deployWhen(deploy))" : "Deploy failed",
+                       tint: ok ? Theme.ok : Theme.crit) { store.deployWatch.remove(service.id) }
+                if let reason = deploy.reason, !reason.isEmpty {
+                    Text(reason).font(.house.meta).foregroundStyle(Theme.textSecondary).lineLimit(6).textSelection(.enabled)
+                }
+            }
+            .probeText("deploy-outcome", deploy.state, row: service.row)
         }
+    }
+
+    private func header(symbol: String, title: String, tint: Color, dismiss: @escaping () -> Void) -> some View {
+        HStack(spacing: Space.s) {
+            Image(systemName: symbol).foregroundStyle(tint)
+            Text(title).font(.house.metaStrong).foregroundStyle(Theme.textPrimary).lineLimit(1)
+            Spacer(minLength: Space.xs)
+            Button(action: dismiss) { Image(systemName: "xmark").font(.house.eyebrow).foregroundStyle(Theme.textTertiary) }
+                .buttonStyle(.plain).help("Dismiss")
+        }
+    }
+
+    private func card<Content: View>(tint: Color, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: Space.xs) { content() }
+            .padding(Space.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: Radius.row, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.row, style: .continuous).strokeBorder(tint.opacity(0.28), lineWidth: 0.5))
+            .padding(.leading, Space.l)
+    }
+
+    static func elapsed(from startedMs: Int?, now: Date) -> String {
+        guard let startedMs else { return "" }
+        let seconds = max(0, Int(now.timeIntervalSince1970) - startedMs / 1000)
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 }
 
