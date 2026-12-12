@@ -176,13 +176,13 @@ All config lives in `~/.config/rundev/` (macOS: `~/Library/Application Support/r
 
 ```yaml
 name: my-platform
-domain: my-platform.local
+domain: my-platform.ro
 services:
   api:
     path: /Users/dan/code/myapp/api
     command: npm run dev
     port: 4000
-    subdomain: api           # → api.my-platform.local
+    subdomain: api           # → api.my-platform.ro
     node_version: "22"       # optional: uses nvm to switch before running
     env:
       NODE_ENV: development
@@ -218,7 +218,7 @@ claude_proxy: http://localhost:3456/v1   # optional: Claude Code proxy for AI fe
 ### Request flow
 
 ```
-Browser → https://api.myapp.local
+Browser → https://api.myapp.ro
   → /etc/hosts resolves to 127.0.0.1
   → Port 443 forwards to 1112 (pfctl/iptables, localhost only; auto re-applied if the redirect goes stale after sleep/wake or a Docker/firewall reload)
   → run.dev HTTPS proxy reads SNI, loads cert from disk

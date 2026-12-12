@@ -13,7 +13,7 @@ Developers running multiple services locally — microservices, frontends, APIs.
 ## Key features
 
 - TUI dashboard: see every project and service at a glance, start/stop with a keystroke
-- Automatic local domains: `api.myapp.local`, `frontend.myapp.local` with real HTTPS
+- Your real domains, locally: `myapp.ro`, `api.myapp.ro` answer from your machine with real HTTPS instead of production
 - Zero-config SSL: mkcert (CA-trusted, works with .app/.dev TLDs) or rcgen fallback
 - Reverse proxy: SNI-based HTTPS routing from pretty URLs to localhost ports
 - Process management: spawn, monitor, restart with CPU/RAM stats per service
@@ -23,7 +23,7 @@ Developers running multiple services locally — microservices, frontends, APIs.
 
 ## How it works
 
-1. Browser requests `https://api.myapp.local`
+1. Browser requests `https://api.myapp.ro`
 2. /etc/hosts resolves to 127.0.0.1
 3. Port 443 forwards to 8443 via pfctl (macOS) or iptables (Linux)
 4. run.dev's HTTPS proxy reads SNI, picks the right SSL cert

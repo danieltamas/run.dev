@@ -290,7 +290,7 @@ spawn_process()
 
 ```
 [a] on empty space → AddProjectName
-    → Enter → project created immediately, domain auto-derived as {name}.local
+    → Enter → asks for the project's real domain (e.g. myapp.ro), prefilled from the name
               cert generation kicks off in background async task
               "created {name} — press [a] to add a service"
 
@@ -323,7 +323,7 @@ All persistent state lives under the platform config directory:
 
 ```yaml
 name: wam-platform
-domain: wam-platform.local   # internal namespace — not user-configurable
+domain: wam-platform.ro      # the real domain, served locally
 services:
   win:
     path: /Users/dan/code/wam/win
@@ -342,7 +342,7 @@ services:
     path: /Users/dan/code/wam/frontend
     command: npm run dev
     port: 5173
-    subdomain: ""               # empty = root domain (wam-platform.local)
+    subdomain: ""               # empty = root domain (wam-platform.ro)
     deploy:                     # optional; this URL's repo only
       branch: main
       env: none                 # or `service`: steps get this service's env merge
@@ -380,7 +380,7 @@ The CLI names things the same way (`src/target.rs`): `rundev up|down|logs|shell|
 4. **Cert exists, no marker, mkcert available** → upgrade: delete old rcgen cert, regenerate with mkcert, write marker
 5. **No cert + mkcert available** → `mkcert -cert-file ... -key-file ... domain *.domain`, write `.mkcert` marker
 6. **No cert + external cert found** — copy from MAMP Pro / Homebrew nginx
-7. **Fallback** — `rcgen` self-signed (browser warns for non-.local domains)
+7. **Fallback** — `rcgen` self-signed (the browser warns: the certificate is not trusted)
 
 ### SNI Cert Resolution
 

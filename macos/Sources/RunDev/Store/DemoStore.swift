@@ -19,7 +19,7 @@ enum DemoStore {
             store.waiting = false
         case .normal:
             store.waiting = false
-            store.projects = [project("harbor", "harbor.local", deploy: true), project("lumen", "lumen.local", deploy: false)]
+            store.projects = [project("harbor", "harbor.ro", deploy: true), project("lumen", "lumen.ro", deploy: false)]
             store.projects[0].services[1].status = "crashed"
             store.projects[0].services[1].reason = "Error: listen EADDRINUSE: address already in use :::5173"
             // A crashed service has no process to measure.
@@ -30,7 +30,7 @@ enum DemoStore {
         case .stress:
             store.waiting = false
             let name = String(repeating: "longprojectname", count: 4).prefix(48)
-            let domain = String(String(repeating: "verylongsubdomainpart.", count: 4).prefix(54)) + ".local"
+            let domain = String(String(repeating: "verylongsubdomainpart.", count: 4).prefix(54)) + ".ro"
             let reason = String(repeating: "the service exited before it bound its port because ", count: 3).prefix(120)
             var item = project(String(name), domain, deploy: true)
             for index in item.services.indices {

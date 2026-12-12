@@ -22,7 +22,7 @@ const FOOTER_MS: u64 = 29 * 30_000 + 29_999;
 
 /// The same demo state as the app's renders (macos/Sources/RunDev/Store/DemoStore.swift): two projects, each with
 /// `api` on `api.<domain>` and `web` on the bare domain, and harbor's `web` crashed on a taken port.
-const DEMO_PROJECTS: [(&str, &str); 2] = [("harbor", "harbor.local"), ("lumen", "lumen.local")];
+const DEMO_PROJECTS: [(&str, &str); 2] = [("harbor", "harbor.ro"), ("lumen", "lumen.ro")];
 /// (service, subdomain, port)
 const DEMO_SERVICES: [(&str, &str, u16); 2] = [("api", "api", 4000), ("web", "", 5173)];
 const DEMO_CRASH: (&str, &str) = (
@@ -35,6 +35,7 @@ const DEMO_RSS_BYTES: u64 = 182_000_000;
 pub fn render(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     crate::ui::dashboard::FROZEN_CLOCK_MS.store(FOOTER_MS, std::sync::atomic::Ordering::Relaxed);
+    crate::ui::dashboard::RENDER_HTTPS.store(true, std::sync::atomic::Ordering::Relaxed);
     let mut state = demo_state()?;
     let mut renders = vec![];
     for (screen, select) in [("dashboard", None), ("service-selected", Some(1))] {

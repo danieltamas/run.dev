@@ -4,12 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Run.dev - every local service, one menu bar</title>
-  <meta name="description" content="Start and watch the services of all your projects on real HTTPS .local domains, from the macOS menu bar or the terminal. One background daemon, no config files to write. macOS and Linux, open source.">
+  <meta name="description" content="Run your real domains, like https://yourapp.ro, on your Mac with real HTTPS: start and watch every service of every project from the macOS menu bar or the terminal. One background daemon, no config files to write. macOS and Linux, open source.">
   <meta name="theme-color" content="#0a0a0a">
   <meta name="author" content="Daniel Tamas">
   <meta name="creator" content="Daniel Tamas">
   <meta name="publisher" content="Daniel Tamas">
-  <meta name="keywords" content="run.dev, rundev, RunDev, menu bar app, local dev environment, reverse proxy, local HTTPS, .local domains, process manager, TUI, Rust, macOS, Linux, developer tools">
+  <meta name="keywords" content="run.dev, rundev, RunDev, menu bar app, local dev environment, reverse proxy, local HTTPS, real domains locally, process manager, TUI, Rust, macOS, Linux, developer tools">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="canonical" href="https://getrun.dev">
   <link rel="alternate" type="text/plain" href="/llms.txt">
@@ -69,7 +69,7 @@
     "screenshot": "https://getrun.dev/docs/media/app/rundev-panel-services.png",
     "license": "https://opensource.org/licenses/MIT",
     "programmingLanguage": ["Swift", "Rust"],
-    "description": "macOS menu bar app for Run.dev: start, stop and watch the services of all your projects on HTTPS .local domains, deploy in two presses, and see crashes with their last error. Shares one background daemon with the rundev terminal dashboard and ships the CLI inside.",
+    "description": "macOS menu bar app for Run.dev: start, stop and watch the services of all your projects on their real domains over local HTTPS, deploy in two presses, and see crashes with their last error. Shares one background daemon with the rundev terminal dashboard and ships the CLI inside.",
     "isPartOf": {
       "@type": "SoftwareApplication",
       "name": "run.dev",
@@ -84,7 +84,7 @@
 
   <!-- Open Graph -->
   <meta property="og:title" content="Run.dev - every local service, one menu bar">
-  <meta property="og:description" content="Start and watch the services of all your projects on real HTTPS .local domains, from the menu bar or the terminal. One daemon, no config files.">
+  <meta property="og:description" content="Run your real domains, like https://yourapp.ro, on your Mac with real HTTPS, from the menu bar or the terminal. One daemon, no config files.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://getrun.dev">
   <meta property="og:site_name" content="run.dev">
@@ -92,14 +92,14 @@
   <meta property="og:image:width" content="1520">
   <meta property="og:image:height" content="1080">
   <meta property="og:image:type" content="image/png">
-  <meta property="og:image:alt" content="Run.dev settings: projects with their services and .local domains">
+  <meta property="og:image:alt" content="Run.dev settings: projects with their services and domains">
   <meta property="og:locale" content="en_US">
   <meta property="article:published_time" content="2026-03-16T00:00:00+00:00">
 
   <!-- Twitter -->
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Run.dev - every local service, one menu bar">
-  <meta name="twitter:description" content="One daemon, two windows: the macOS menu bar app and the terminal dashboard. Real HTTPS .local domains, no config files.">
+  <meta name="twitter:description" content="One daemon, two windows: the macOS menu bar app and the terminal dashboard. Your real domains on local HTTPS, no config files.">
   <meta name="twitter:creator" content="@danieltamas">
   <meta name="twitter:image" content="https://getrun.dev/docs/media/app/rundev-settings-projects.png">
 
@@ -887,7 +887,7 @@
         <div class="hero-top">
           <div>
             <h1>Every local service, <span class="accent">one menu bar.</span></h1>
-            <p class="lead">Start and watch the services of all your projects on real HTTPS <code>.local</code> domains, from the Mac menu bar or the terminal on macOS and Linux. Both are views of one background daemon: close them and your services keep running.</p>
+            <p class="lead">Run your real domains, like <code>https://yourapp.ro</code>, on your own machine with real HTTPS. Start and watch every service of every project from the Mac menu bar or the terminal on macOS and Linux. Both are views of one background daemon: close them and your services keep running.</p>
           </div>
 
           <div class="install" id="install" data-install>
@@ -930,19 +930,19 @@
           <span class="lead-wire" aria-hidden="true"></span><span class="lead-corner" aria-hidden="true"></span><span class="mid-drop" aria-hidden="true"></span><span class="bus-line" aria-hidden="true"></span>
           <div class="daemon-box">
             <span class="daemon-name">rundev daemon</span>
-            <span class="daemon-does">proxy, HTTPS .local domains, every service process</span>
+            <span class="daemon-does">proxy, your real domains on local HTTPS, every service process</span>
           </div>
         </div>
 
         <div class="stage">
           <figure class="window window-tui">
             <img src="docs/media/tui/tui-dashboard.svg" width="1008" height="576"
-                 alt="The Run.dev terminal dashboard: projects harbor and lumen; harbor's web service crashed because port 5173 is already taken, the other services run on .local URLs with their ports, memory and CPU">
+                 alt="The Run.dev terminal dashboard: projects harbor and lumen; harbor's web service crashed because port 5173 is already taken, the other services run on their real domains with their ports, memory and CPU">
             <figcaption><strong>terminal dashboard</strong> <code>rundev</code></figcaption>
           </figure>
           <figure class="window window-panel">
             <img src="docs/media/app/rundev-panel-services.png" width="404" height="515" fetchpriority="high"
-                 alt="The Run.dev menu bar panel: the same projects, 3 of 4 services up and 1 deploy today; web crashed with address already in use on port 5173, the other services run on .local domains">
+                 alt="The Run.dev menu bar panel: the same projects, 3 of 4 services up and 1 deploy today; web crashed with address already in use on port 5173, the other services run on their real domains">
             <figcaption><strong>menu bar app</strong> RunDev.app</figcaption>
           </figure>
         </div>
@@ -1030,8 +1030,8 @@
         <div class="rail" tabindex="0" role="group" aria-label="Menu bar panel renders, scroll sideways for more">
           <figure>
             <img src="docs/media/app/rundev-panel-domains.png" width="404" height="403" loading="lazy" decoding="async"
-                 alt="Domains tab: each .local domain with the service and port behind it, and a button to open it in the browser">
-            <figcaption><strong>Domains</strong>Every .local address, what answers on it, one click to open.</figcaption>
+                 alt="Domains tab: each domain with the service and port behind it, and a button to open it in the browser">
+            <figcaption><strong>Domains</strong>Every domain you run locally, what answers on it, one click to open.</figcaption>
           </figure>
           <figure>
             <img src="docs/media/app/rundev-panel-logs.png" width="404" height="354" loading="lazy" decoding="async"
@@ -1052,7 +1052,7 @@
 
         <figure class="wide">
           <img src="docs/media/app/rundev-settings-projects.png" width="760" height="540" loading="lazy" decoding="async"
-               alt="Settings, Projects pane: harbor and lumen, each with api and web services, their start commands, ports and .local domains">
+               alt="Settings, Projects pane: harbor and lumen, each with api and web services, their start commands, ports and domains">
           <figcaption><strong>Settings, Projects</strong>Each project is one YAML file in the rundev projects folder. The terminal dashboard edits the same files.</figcaption>
         </figure>
       </section>
@@ -1113,10 +1113,10 @@
               <circle cx="12" cy="9" r="3"/><circle cx="12" cy="31" r="3"/><circle cx="28" cy="13" r="3"/><path d="M12 12v16M28 16c0 7-16 5-16 12"/>
             </svg>
             <h3>Works with Bton</h3>
-            <p>The daemon's <code>preview</code> action runs a project from another git worktree at <code>&lt;branch&gt;.&lt;project&gt;.local</code>, on free ports, beside your main copy. It is the hook Bton's review flow uses.</p>
+            <p>The daemon's <code>preview</code> action runs a project from another git worktree at <code>&lt;branch&gt;.&lt;project domain&gt;</code>, on free ports, beside your main copy. It is the hook Bton's review flow uses.</p>
             <div class="flow" role="list" aria-label="Two branches side by side">
-              <div class="flow-row" role="listitem"><span>main</span><svg aria-hidden="true"><use href="#i-arrow"/></svg><span class="v">harbor.local</span></div>
-              <div class="flow-row" role="listitem"><span>checkout</span><svg aria-hidden="true"><use href="#i-arrow"/></svg><span class="v">checkout.<wbr>harbor.local</span></div>
+              <div class="flow-row" role="listitem"><span>main</span><svg aria-hidden="true"><use href="#i-arrow"/></svg><span class="v">harbor.ro</span></div>
+              <div class="flow-row" role="listitem"><span>checkout</span><svg aria-hidden="true"><use href="#i-arrow"/></svg><span class="v">checkout.<wbr>harbor.ro</span></div>
             </div>
           </div>
         </div>

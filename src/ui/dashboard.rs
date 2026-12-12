@@ -291,6 +291,9 @@ fn render_banner(f: &mut Frame, area: Rect, state: &AppState) {
 /// When set (non-zero), the footer reads this time instead of the clock, so `rundev render-tui` draws the same
 /// frame every run.
 pub static FROZEN_CLOCK_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Set by `rundev render-tui`: draw domain URLs as https, as a real setup with certificates does, without
+/// writing certificate files into the config dir.
+pub static RENDER_HTTPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn support_message() -> (&'static str, &'static str, usize, bool) {
     const ITEMS: &[(&str, &str)] = &[
@@ -721,7 +724,7 @@ fn build_urls(
 ) -> (String, String) {
     let local_url = format!("localhost:{}", port);
     let full_domain = effective_domain(svc_name, subdomain, project_domain);
-    let scheme = if cert_exists(project_domain) {
+    let scheme = if RENDER_HTTPS.load(std::sync::atomic::Ordering::Relaxed) || cert_exists(project_domain) {
         "https"
     } else {
         "http"
