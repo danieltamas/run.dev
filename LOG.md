@@ -1,5 +1,19 @@
 # run.dev release log
 
+## 0.4.8 (2026-12-12)
+
+The shell window shows the env your URL runs with.
+
+- A Cloak badge next to the status says the folder sits in a Cloak vault.
+- The Environment card lists every variable with its source (.env, YAML or
+  Cloak). Values stay masked until you reveal one, and each can be copied.
+  It loads when you press Show variables, because a Cloak vault asks for
+  Touch ID.
+- New `rundev env <url>` lists the same names and sources in the terminal;
+  `--values` prints the values too.
+- The window's title bar is solid, so scrolled content no longer shows
+  under the window buttons.
+
 ## 0.4.7 (2026-12-12)
 
 The menu bar app shows what each press did, where you pressed it.

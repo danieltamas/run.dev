@@ -75,6 +75,14 @@ enum Commands {
         /// A URL or `project/service`
         target: String,
     },
+    /// List the env a URL runs with and the source of each name (`.env`, YAML, Cloak)
+    Env {
+        /// A URL or `project/service`
+        target: String,
+        /// Print the values too (secrets included)
+        #[arg(long)]
+        values: bool,
+    },
     /// Quick status (non-TUI)
     Status,
     /// List all projects
@@ -192,6 +200,7 @@ async fn main() -> Result<()> {
         Some(Commands::Daemon) => std::process::exit(daemon::run().await),
         Some(Commands::Deploy { target }) => Some(cli::run(|| cli::deploy(target, json))),
         Some(Commands::Shell { target }) => Some(cli::run(|| shell::shell(target))),
+        Some(Commands::Env { target, values }) => Some(cli::run(|| shell::env(target, *values, json))),
         Some(Commands::Up { target }) => Some(cli::run(|| cli::up(target.as_deref(), json))),
         Some(Commands::Down { target }) => Some(cli::run(|| cli::down(target.as_deref(), json))),
         Some(Commands::Logs { target }) => Some(cli::run(|| cli::logs(target, json))),

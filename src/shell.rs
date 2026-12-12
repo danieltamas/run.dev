@@ -8,22 +8,26 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::os::unix::process::CommandExt;
 
-pub fn shell(target: &str) -> anyhow::Result<i32> {
+/// A URL's folder and the literal YAML env the daemon holds for it; the error is the exit code, already reported.
+fn locate(
+    target: &str,
+    command: &str,
+) -> anyhow::Result<Result<(std::path::PathBuf, HashMap<String, String>), i32>> {
     let mut client = Client::connect()?;
     let snapshot = client.request(json!({"type": "get_snapshot"}))?;
     if snapshot["type"] == "error" {
         eprintln!("{}", snapshot["message"].as_str().unwrap_or("refused"));
-        return Ok(1);
+        return Ok(Err(1));
     }
     let (project, service) = match crate::target::resolve(&snapshot, target) {
         Ok(crate::target::Named::Service { project, service }) => (project, service),
         Ok(crate::target::Named::Project(project)) => {
-            eprintln!("{project} is a project; name one of its URLs: rundev shell <url>");
-            return Ok(2);
+            eprintln!("{project} is a project; name one of its URLs: rundev {command} <url>");
+            return Ok(Err(2));
         }
         Err(message) => {
             eprintln!("{message}");
-            return Ok(1);
+            return Ok(Err(1));
         }
     };
     let service = service.as_str();
@@ -36,11 +40,11 @@ pub fn shell(target: &str) -> anyhow::Result<i32> {
         .filter(Value::is_object);
     let Some(config) = config else {
         eprintln!("no service {target}");
-        return Ok(1);
+        return Ok(Err(1));
     };
     let Some(dir) = config["path"].as_str().map(std::path::PathBuf::from) else {
         eprintln!("{target} has no path");
-        return Ok(1);
+        return Ok(Err(1));
     };
     let yaml_env: HashMap<String, String> = config["env"]
         .as_object()
@@ -48,7 +52,58 @@ pub fn shell(target: &str) -> anyhow::Result<i32> {
         .flatten()
         .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())))
         .collect();
-    drop(client);
+    Ok(Ok((dir, yaml_env)))
+}
+
+/// `rundev env <url>`: the names a URL's service runs with and where each comes from (`.env`, YAML, Cloak).
+/// Values are printed only with `--values`, which the app's Load press uses; like `rundev shell`, they are
+/// resolved in this process and never cross the daemon socket.
+pub fn env(target: &str, values: bool, json_out: bool) -> anyhow::Result<i32> {
+    let (dir, yaml_env) = match locate(target, "env")? {
+        Ok(found) => found,
+        Err(code) => return Ok(code),
+    };
+    let (listing, cloak, cloak_error) = crate::core::process::service_env_listing(&dir, &yaml_env);
+    let cloak_error = cloak_error.map(|e| e.to_string());
+    if json_out {
+        let vars: Vec<Value> = listing
+            .iter()
+            .map(|(name, value, source)| {
+                let mut var = json!({"name": name, "source": source});
+                if values {
+                    var["value"] = json!(value);
+                }
+                var
+            })
+            .collect();
+        println!(
+            "{}",
+            json!({"cloak": cloak, "cloak_error": cloak_error, "vars": vars})
+        );
+        return Ok(0);
+    }
+    for (name, value, source) in &listing {
+        let source = serde_json::to_value(source)
+            .ok()
+            .and_then(|s| s.as_str().map(String::from))
+            .unwrap_or_default();
+        if values {
+            println!("{name}={value}  ({source})");
+        } else {
+            println!("{name}  ({source})");
+        }
+    }
+    if let Some(e) = cloak_error {
+        eprintln!("rundev env: Cloak values not loaded: {e}");
+    }
+    Ok(0)
+}
+
+pub fn shell(target: &str) -> anyhow::Result<i32> {
+    let (dir, yaml_env) = match locate(target, "shell")? {
+        Ok(found) => found,
+        Err(code) => return Ok(code),
+    };
 
     let (mut vars, _secrets, cloak_error) =
         crate::core::process::resolve_service_env_with_secrets(&dir, &yaml_env);

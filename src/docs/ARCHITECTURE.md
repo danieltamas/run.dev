@@ -494,6 +494,7 @@ rundev status               # Quick status check (no TUI)
 rundev list                 # List all projects and services
 rundev logs <url>            # Last log lines (or deploy:<url> for its deploy log)
 rundev shell <url>           # Shell in the URL's folder with its env (.env, YAML, Cloak)
+rundev env <url>             # Env names and their source (.env, YAML, Cloak); --values adds values
 rundev deploy <url>          # Deploy that URL's repo: show what ships, confirm with "y" (needs a terminal)
 rundev preview <project> <branch> <path>  # Run a worktree at <branch>.<domain> on free ports
 rundev preview-stop <project> <branch>   # Stop that preview

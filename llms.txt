@@ -68,6 +68,7 @@ Requirements: Rust toolchain. No Node, Python, Docker, or external certificate t
 - `rundev setup` — install privileged helper + port forwarding + login unit
 - `rundev logs <url>` - last log lines (or `deploy:<url>` for its deploy log)
 - `rundev shell <url>` - shell in the URL's folder with its env (.env, YAML, Cloak)
+- `rundev env <url>` - the env names and their source (.env, YAML, Cloak); `--values` adds the values
 - `rundev deploy <url>` - deploy that URL's repo: show what ships, then confirm with "y". Each URL is its own repo; a project only groups URLs
 - `rundev preview <project> <branch> <path>` - run a worktree at `<branch>.<domain>` on free ports; `rundev preview-stop <project> <branch>` stops it
 - `rundev remove <project>` — delete a project config

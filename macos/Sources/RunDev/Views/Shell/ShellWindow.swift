@@ -53,39 +53,145 @@ struct ShellView: View {
     static let windowSize = CGSize(width: 1120, height: 720)
     static let minimumSize = CGSize(width: 820, height: 480)
     static let sidebarWidth: CGFloat = 320
+    /// The transparent title bar's height: a solid strip there keeps scrolled content out from under the window controls.
+    static let titleBarHeight: CGFloat = 28
 
     var body: some View {
         let service = store.service(model.serviceID)
-        HStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Space.l) {
-                    if let service {
-                        ShellHero(service: service)
-                        ShellTiles(store: store, service: service)
-                        ShellGitCard(model: model)
-                        ShellActions(store: store, model: model, service: service)
-                        ShellErrors(store: store, service: service)
-                    } else {
-                        Text("This URL is no longer in your projects.").font(.house.meta).foregroundStyle(Theme.textTertiary)
+        VStack(spacing: 0) {
+            Theme.canvas
+                .frame(height: Self.titleBarHeight)
+                .overlay(alignment: .bottom) { Rectangle().fill(Theme.hairline).frame(height: 0.5) }
+            HStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Space.l) {
+                        if let service {
+                            ShellHero(service: service, cloak: model.cloakVault)
+                            ShellTiles(store: store, service: service)
+                            ShellGitCard(model: model)
+                            ShellEnvCard(model: model)
+                            ShellActions(store: store, model: model, service: service)
+                            ShellErrors(store: store, service: service)
+                        } else {
+                            Text("This URL is no longer in your projects.").font(.house.meta).foregroundStyle(Theme.textTertiary)
+                        }
                     }
+                    .padding(Space.xl)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(Space.xl)
-                .padding(.top, Space.xxl)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .scrollIndicators(.never)
+                .frame(width: Self.sidebarWidth)
+                .background(Theme.canvas.opacity(0.55))
+                Rectangle().fill(Theme.hairline).frame(width: 0.5)
+                ShellPane(store: store, model: model, service: service)
             }
-            .scrollIndicators(.never)
-            .frame(width: Self.sidebarWidth)
-            .background(Theme.canvas.opacity(0.55))
-            Rectangle().fill(Theme.hairline).frame(width: 0.5)
-            ShellPane(store: store, model: model, service: service)
         }
+        .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: Self.minimumSize.width, maxWidth: .infinity, minHeight: Self.minimumSize.height, maxHeight: .infinity)
         .background(Backdrop())
     }
 }
 
+/// The env the URL runs with: each name, its source, and its value masked until revealed. Loaded on press,
+/// because a Cloak vault asks for Touch ID.
+private struct ShellEnvCard: View {
+    @Bindable var model: ShellModel
+
+    var body: some View {
+        ShellCard(title: "Environment", symbol: "list.bullet.rectangle") {
+            if let env = model.env {
+                HStack(spacing: Space.s) {
+                    Text("\(env.vars.count) variable\(env.vars.count == 1 ? "" : "s")").font(.house.metaStrong).foregroundStyle(Theme.textSecondary)
+                    Spacer(minLength: 0)
+                    Button("Reload") { model.loadEnv() }.buttonStyle(.plain).font(.house.meta).foregroundStyle(Theme.accent)
+                    Button("Hide") { model.hideEnv() }.buttonStyle(.plain).font(.house.meta).foregroundStyle(Theme.textTertiary)
+                }
+                if let error = env.cloakError {
+                    Text("Cloak values not loaded: \(error)").font(.house.meta).foregroundStyle(Theme.crit).lineLimit(3).textSelection(.enabled)
+                }
+                ForEach(env.vars) { variable in
+                    ShellEnvRow(variable: variable, shown: model.revealed.contains(variable.name)) { model.toggleReveal(variable.name) }
+                }
+            } else {
+                Text(model.cloakVault ? "Includes the Cloak vault: loading asks for Touch ID." : "From .env files and the project YAML.")
+                    .font(.house.meta).foregroundStyle(Theme.textTertiary)
+                ShellButton(title: model.envLoading ? "Loading..." : "Show variables", symbol: "eye", tint: Theme.accent,
+                            disabled: model.envLoading) { model.loadEnv() }
+                if let error = model.envError {
+                    Text(error).font(.house.meta).foregroundStyle(Theme.crit).lineLimit(4).textSelection(.enabled)
+                }
+            }
+        }
+    }
+}
+
+private struct ShellEnvRow: View {
+    let variable: EnvVar
+    let shown: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.xxs) {
+            HStack(spacing: Space.xs) {
+                Text(variable.name).font(.house.mono).foregroundStyle(Theme.textPrimary).lineLimit(1).truncationMode(.middle)
+                    .textSelection(.enabled)
+                Spacer(minLength: Space.xs)
+                SourceChip(source: variable.source)
+                Button(action: toggle) {
+                    Image(systemName: shown ? "eye.slash" : "eye").foregroundStyle(Theme.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .help(shown ? "Hide the value" : "Show the value")
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(variable.value ?? "", forType: .string)
+                } label: {
+                    Image(systemName: "doc.on.doc").foregroundStyle(Theme.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .help("Copy the value")
+            }
+            Text(shown ? (variable.value ?? "") : String(repeating: "•", count: 10))
+                .font(.house.mono).foregroundStyle(shown ? Theme.textSecondary : Theme.textTertiary)
+                .lineLimit(shown ? 4 : 1).truncationMode(.middle).textSelection(.enabled)
+        }
+        .padding(.vertical, Space.xxs)
+    }
+}
+
+/// `.env`, `YAML` or `Cloak`, coloured so the vault's secrets stand out.
+private struct SourceChip: View {
+    let source: String
+
+    var body: some View {
+        let (label, tint): (String, Color) = switch source {
+        case "cloak": ("Cloak", Theme.accent)
+        case "yaml": ("YAML", Theme.warn)
+        default: (".env", Theme.textSecondary)
+        }
+        Text(label).font(.house.badge).foregroundStyle(tint)
+            .padding(.horizontal, Space.xs)
+            .padding(.vertical, 1)
+            .background(tint.opacity(0.14), in: Capsule())
+    }
+}
+
+/// Shown when the URL's folder sits in a Cloak vault: its env carries the vault's secrets.
+struct CloakBadge: View {
+    var body: some View {
+        Label("Cloak", systemImage: "lock.shield.fill")
+            .font(.house.badge).foregroundStyle(Theme.accent)
+            .padding(.horizontal, Space.s)
+            .padding(.vertical, 2)
+            .background(Theme.accent.opacity(0.14), in: Capsule())
+            .overlay(Capsule().strokeBorder(Theme.accent.opacity(0.35), lineWidth: 0.5))
+            .help("This folder is in a Cloak vault: the shell and the service get its secrets.")
+    }
+}
+
 private struct ShellHero: View {
     let service: ServiceItem
+    let cloak: Bool
 
     var body: some View {
         HStack(spacing: Space.l) {
@@ -97,6 +203,7 @@ private struct ShellHero: View {
                 HStack(spacing: Space.xs) {
                     PulseDot(color: Format.color(service.status), live: service.isUp)
                     Text(service.status).font(.house.badge).foregroundStyle(Format.color(service.status))
+                    if cloak { CloakBadge() }
                 }
             }
             Spacer(minLength: 0)
@@ -273,7 +380,7 @@ private struct ShellPane: View {
                 ShellButton(title: "New shell", symbol: "arrow.clockwise", tint: Theme.textSecondary, disabled: false) { model.restartShell() }
             }
             .padding(.horizontal, Space.l)
-            .padding(.top, Space.pane)
+            .padding(.top, Space.m)
             .padding(.bottom, Space.m)
             Rectangle().fill(Theme.hairline).frame(height: 0.5)
             if let service {

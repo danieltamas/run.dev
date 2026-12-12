@@ -775,6 +775,38 @@ pub fn resolve_service_env_with_secrets(
     }
 }
 
+/// Where a service env variable's value comes from; a later source wins, as in `resolve_service_env_with_secrets`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EnvSource {
+    Dotenv,
+    Yaml,
+    Cloak,
+}
+
+/// The service env as `rundev env` lists it: each name with its value and the source that set it, sorted by name.
+/// Also whether a Cloak vault applies to the folder, and why its values could not be read.
+pub fn service_env_listing(
+    working_dir: &std::path::Path,
+    config_env: &HashMap<String, String>,
+) -> (Vec<(String, String, EnvSource)>, bool, Option<anyhow::Error>) {
+    let mut vars: HashMap<String, (String, EnvSource)> =
+        load_dotenv(working_dir).into_iter().map(|(k, v)| (k, (v, EnvSource::Dotenv))).collect();
+    vars.extend(config_env.iter().map(|(k, v)| (k.clone(), (v.clone(), EnvSource::Yaml))));
+    let cloak_dir = find_cloak_root(working_dir);
+    let error = match cloak_dir.as_deref().map(cloak_values) {
+        Some(Ok(cloak_vars)) => {
+            vars.extend(cloak_vars.into_iter().map(|(k, v)| (k, (v, EnvSource::Cloak))));
+            None
+        }
+        Some(Err(e)) => Some(e),
+        None => None,
+    };
+    let mut listing: Vec<_> = vars.into_iter().map(|(k, (v, source))| (k, v, source)).collect();
+    listing.sort_by(|a, b| a.0.cmp(&b.0));
+    (listing, cloak_dir.is_some(), error)
+}
+
 
 /// The next output line, at most `text::MAX_LINE_BYTES` of it: the rest of a longer line is read and dropped, so a
 /// process that never writes a newline cannot grow the daemon's memory (security review S16). `None` at the end.
@@ -1169,6 +1201,26 @@ mod tests {
         assert!(error.is_none());
         assert_eq!(vars.get("A").map(String::as_str), Some("1"));
         assert_eq!(vars.get("B").map(String::as_str), Some("from-yaml"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn service_env_listing_names_the_winning_source() {
+        let dir = std::env::temp_dir().join(format!("rundev_env_listing_{}", timestamp()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".env"), "B=from-dotenv\nA=1\n").unwrap();
+        let config: HashMap<String, String> = [("B".to_string(), "from-yaml".to_string())].into();
+
+        let (listing, cloak, error) = service_env_listing(&dir, &config);
+        assert!(error.is_none());
+        assert!(!cloak);
+        assert_eq!(
+            listing,
+            vec![
+                ("A".to_string(), "1".to_string(), EnvSource::Dotenv),
+                ("B".to_string(), "from-yaml".to_string(), EnvSource::Yaml),
+            ]
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

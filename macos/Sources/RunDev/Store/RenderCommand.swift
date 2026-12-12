@@ -163,6 +163,13 @@ enum RenderCommand {
             model.git = GitState(branch: "main", head: "4f2c9a1", subject: "fix: retry the health probe once", when: "2 hours ago",
                                  changes: [" M src/server.ts", "?? src/routes/health.ts"], ahead: 1, behind: 0, upstream: true)
             model.message = "feat: health route"
+            model.cloakVault = true
+            model.env = EnvListing(cloak: true, cloakError: nil, vars: [
+                EnvVar(name: "DATABASE_URL", source: "cloak", value: "postgres://demo@127.0.0.1/harbor"),
+                EnvVar(name: "NODE_ENV", source: "dotenv", value: "development"),
+                EnvVar(name: "PORT", source: "yaml", value: "4000"),
+            ])
+            model.revealed = ["PORT"]
             return AnyView(ShellView(store: store, model: model))
         })
         let settings = Size.settingsMin
