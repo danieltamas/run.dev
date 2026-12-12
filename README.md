@@ -112,7 +112,7 @@ Run.dev is a single Rust binary that replaces all of that. It gives you:
   ╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═══╝  ╚═════╝ ╚══════╝  ╚═══╝       [/] ask the AI anything
 
   Daniel Tamas
-  hello@danieltamas.com                                       2 projects  configured  v0.4.7
+  hello@danieltamas.com                                       2 projects  configured  v0.4.8
 
   projects ────────────────────────────────────────────────────────────────────────
           service                            url                       local           mem   cpu
