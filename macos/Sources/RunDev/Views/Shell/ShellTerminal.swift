@@ -43,7 +43,8 @@ struct ShellTerminal: NSViewRepresentable {
         func setTerminalTitle(source: LocalProcessTerminalView, title: String) {}
         func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
         func processTerminated(source: TerminalView, exitCode: Int32?) {
-            Task { @MainActor in self.model.shellExited = true }
+            let model = self.model
+            Task { @MainActor in model.shellExited = true }
         }
     }
 }
