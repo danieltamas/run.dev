@@ -62,6 +62,13 @@ run.dev/
 │   └── docs/                 # Documentation
 │       └── ARCHITECTURE.md   # This file
 │
+├── macos/                    # RunDev.app, the menu bar client of the daemon (SwiftUI)
+│   ├── Sources/RunDev/       # Panel, Settings, shell window (Views/Shell: SwiftTerm pane
+│   │                         #   running `rundev shell <url>`, git status, commit/push/deploy)
+│   ├── Sources/RunDevCore/   # NDJSON socket client of the daemon
+│   └── Vendor/               # Copied, pinned sources: mac-kit (house UI kit),
+│                             #   SwiftTerm 1.21.0 (terminal view, MIT)
+│
 └── target/                   # Build artifacts (gitignored)
 ```
 
